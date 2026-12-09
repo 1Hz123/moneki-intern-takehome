@@ -11,6 +11,11 @@ from pathlib import Path
 #: 允许用环境变量覆盖，只为测试留一个口子，默认值就是契约值。
 DEFAULT_TODAY = "2026-09-01"
 
+#: `/api/metrics/daily` 一次最多返回多少天（约 10 年）。
+#: 契约要求区间内每天一条，但 0001-01-01 到 9999-12-31 会生成 365 万条记录
+#: （实测 1900-2100 已经是 4.5 MB / 73414 天），这是资源耗尽，不是业务查询。
+DEFAULT_MAX_DAILY_DAYS = 3660
+
 PACKAGE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = PACKAGE_DIR.parent
 
@@ -36,6 +41,7 @@ class Settings:
     llm_model: str
     llm_timeout: float
     chat_budget: float
+    max_daily_days: int
 
     @property
     def source_db(self) -> Path:
@@ -75,4 +81,6 @@ def load_settings() -> Settings:
         llm_timeout=float(os.environ.get("LLM_TIMEOUT", "120")),
         # 契约 §7.3：/api/chat 整体在 180 秒内返回，这里留出余量。
         chat_budget=float(os.environ.get("CHAT_BUDGET", "150")),
+        # 按天接口的区间上限，见 DEFAULT_MAX_DAILY_DAYS 的注释。
+        max_daily_days=max(1, int(os.environ.get("MAX_DAILY_DAYS", DEFAULT_MAX_DAILY_DAYS))),
     )

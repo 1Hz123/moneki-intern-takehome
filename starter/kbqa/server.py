@@ -10,6 +10,11 @@ from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from .hardening import (
+    BearerAuthMiddleware,
+    BodyLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from .service import Service
 
 app = FastAPI(title="经营看板 + 问答服务", version="0.9.3")
@@ -83,7 +88,20 @@ def metrics_daily(
     product_id: Optional[str] = None,
 ):
     bad = _bad_date(start, end)
-    return bad or service().metrics_daily(start, end, store_id, product_id)
+    if bad:
+        return bad
+    current = service()
+    # 契约要求区间内每天一条；但几百万天的区间只会把内存和响应体撑爆。
+    days = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+    if days > current.settings.max_daily_days:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": "日期区间最长 %d 天（收到 %d 天），请缩小范围"
+                % (current.settings.max_daily_days, days)
+            },
+        )
+    return current.metrics_daily(start, end, store_id, product_id)
 
 
 @app.post("/api/retrieve")
@@ -114,3 +132,9 @@ def data_quality() -> dict:
         "data_period": current.data_period,
         "kb_warnings": current.index.warnings,
     }
+
+
+# 中间件顺序：越晚添加越靠外层。安全响应头要能包住 401/413 这些提前返回的响应。
+app.add_middleware(BodyLimitMiddleware)
+app.add_middleware(BearerAuthMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
