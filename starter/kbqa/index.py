@@ -21,9 +21,25 @@ B = 0.75
 
 
 def content_key(kb_dir: Path) -> str:
-    """缓存键：三个版本号拼起来哈希一下。改了切块或分词，键就变，缓存自动失效。"""
+    """缓存键：版本号 + 知识库里每个文件的内容。
+
+    只哈希版本号的话，知识库换了一套（评审时就会换）缓存仍然命中，
+    服务会拿旧索引回答新文档的问题。文件按相对路径排序后逐份读入，
+    路径、长度、内容哈希都算进去：改名、增删、改内容都会让键变化。
+    """
     digest = hashlib.sha256()
     digest.update(("%s|%s|%s\n" % (INDEX_VERSION, CHUNKER_VERSION, TOKENIZER_VERSION)).encode())
+    if not kb_dir.exists():
+        digest.update(b"<missing-kb-dir>")
+        return digest.hexdigest()
+    for path in sorted(item for item in kb_dir.rglob("*") if item.is_file()):
+        try:
+            relative = path.relative_to(kb_dir).as_posix()
+            payload = path.read_bytes()
+        except OSError:
+            continue
+        digest.update(("F:%s:%d\n" % (relative, len(payload))).encode("utf-8", "replace"))
+        digest.update(hashlib.sha256(payload).digest())
     return digest.hexdigest()
 
 
@@ -158,7 +174,9 @@ class BM25Index:
 
 def build_index(kb_dir: Path) -> BM25Index:
     documents, warnings = load_knowledge_base(kb_dir)
-    chunks = list({chunk.doc_id: chunk for chunk in chunk_documents(documents)}.values())
+    # 每篇文档要保留自己切出来的全部片段。按 doc_id 建字典会把同一篇文档
+    # 的片段互相覆盖，最后只剩一个（正文前部整段丢失，检索自然失灵）。
+    chunks = chunk_documents(documents)
     docs_meta = {document.doc_id: document.meta() for document in documents}
     aliases = build_alias_table(documents)
     texts = {document.doc_id: document.text for document in documents}
