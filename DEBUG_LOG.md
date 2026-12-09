@@ -278,7 +278,7 @@ SQL 注入、知识库指令过滤、提示词套取拒答、删数据拒答这 
 | 根因 | 没有任何 body 上限；FastAPI 默认把 JSON body 全量读入再解析。 |
 | 修复 | `2f58da2`：`BodyLimitMiddleware`，默认 64 KiB（`MAX_BODY_BYTES`），先看 `Content-Length`，再在流式 `receive` 里累计，两条路径都返回 413。实现细节：FastAPI 会把请求体解析期的所有 `Exception` 改写成 400“error parsing the body”，所以内部异常继承 `BaseException` 才能让外层中间件给出 413（`hardening.py` 里有注释）。 |
 | 回归测试 | `test_oversized_body_is_rejected`（200 KB → 413）、`test_oversized_chunked_body_is_rejected`（分块上传 → 413）。 |
-| 备注 | 服务端返回 413 后会直接关闭连接，未读完请求体的客户端可能看到 `ConnectionReset`；状态码已经拿到，这是拒绝大包的正常代价。 |
+| 备注 | 带 `Content-Length` 的超限请求会先读掉最多 1 MiB 再回 413（`DRAIN_LIMIT`）：客户端往往还在写，服务端直接 close 会把它变成连接重置。实测 70 KB / 200 KB → 干净的 413 JSON；1.5 MB 以上只保证拿到 413 状态码，响应体可能读不到。chunked 超限不做排空（见 §6.5 第 5 条），直接 413 并关闭。 |
 
 ### 问题 11：默认没有鉴权
 
@@ -368,4 +368,8 @@ SQL 注入、知识库指令过滤、提示词套取拒答、删数据拒答这 
 4. **trace 回归测试第一次偶发失败**，先怀疑随机数不够随机；实际是
    `secrets.token_urlsafe` 的字母表包含 `-`，测试用 `rsplit("-")` 取随机段时
    偶发取到空串。改成 `token_hex` 并让测试按前两个分隔符切分，之后连续跑 5 次全绿。
+5. **给 413 加“先排空请求体”之后，chunked 测试直接卡死**（整场 pytest 超过 5 分钟）。
+   原因是应用已经被异常打断，部分 ASGI 客户端此时不再喂 body，继续 `receive`
+   就死锁；改成只在 `Content-Length` 分支排空，chunked 分支直接 413 并关闭。
+   这也是为什么“看起来更友好”的修复必须用测试兜住。
 

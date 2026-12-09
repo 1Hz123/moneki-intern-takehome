@@ -48,6 +48,25 @@ class _BodyTooLarge(BaseException):
     """
 
 
+#: 拒绝之前最多再读掉多少字节。客户端往往还在写请求体，直接 close 会让它
+#: 收到连接重置而不是 413；把常见大小的超限请求读完，响应才能正常返回。
+DRAIN_LIMIT = 1024 * 1024
+
+
+async def _drain(receive, limit: int) -> None:
+    drained = 0
+    while drained < limit:
+        try:
+            message = await receive()
+        except Exception:  # noqa: BLE001 - 客户端断开就停止，不影响 413
+            return
+        if message.get("type") != "http.request":
+            return
+        drained += len(message.get("body") or b"")
+        if not message.get("more_body", False):
+            return
+
+
 class BodyLimitMiddleware:
     def __init__(self, app, max_bytes: int = 0) -> None:
         self.app = app
@@ -60,6 +79,7 @@ class BodyLimitMiddleware:
 
         declared = _header_map(scope).get(b"content-length")
         if declared and declared.isdigit() and int(declared) > self.max_bytes:
+            await _drain(receive, min(int(declared), DRAIN_LIMIT))
             await _send_json(
                 send, 413, {"error": "请求体超过 %d 字节上限" % self.max_bytes}
             )
@@ -89,6 +109,9 @@ class BodyLimitMiddleware:
             if response_started:
                 # 已经进入响应阶段，没法再改状态码，交给服务器断开连接。
                 raise
+            # 这里不能像 Content-Length 分支那样排空请求体：应用已经被异常打断，
+            # 有些 ASGI 客户端（含测试客户端）此时不会再喂 body，继续 receive 会死锁。
+            # 直接 413 并关闭连接，客户端至少能拿到状态码。
             await _send_json(
                 send, 413, {"error": "请求体超过 %d 字节上限" % self.max_bytes}
             )
