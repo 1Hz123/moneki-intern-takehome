@@ -1,0 +1,231 @@
+"""回归测试：每一条对应 DEBUG_LOG.md 里的一个缺陷，修复前必须是红的。"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date
+from types import SimpleNamespace
+
+from kbqa.cleaning import build_clean_db, clean_rows
+from kbqa.index import build_index, content_key, load_index
+from kbqa.loader import load_knowledge_base
+from kbqa.retriever import Retriever
+from kbqa.service import Service
+from kbqa.tokenizer import tokenize
+from kbqa.tools import DataTools
+
+_SOURCE_SCHEMA = """
+CREATE TABLE stores (store_id TEXT, store_name TEXT, category TEXT, district TEXT);
+CREATE TABLE products (product_id TEXT, product_name TEXT, product_category TEXT, unit_price REAL);
+CREATE TABLE sales (
+    order_id TEXT, date TEXT, store_id TEXT, product_id TEXT,
+    qty TEXT, amount TEXT, payment TEXT
+);
+"""
+
+
+def _write_source_db(path, sales_rows) -> None:
+    conn = sqlite3.connect(path)
+    try:
+        conn.executescript(_SOURCE_SCHEMA)
+        conn.executemany(
+            "INSERT INTO stores VALUES (?,?,?,?)",
+            [("S01", "Test Store", "poke", "north")],
+        )
+        conn.executemany(
+            "INSERT INTO products VALUES (?,?,?,?)",
+            [("P01", "Test Bowl", "poke", 10.0), ("P02", "Test Tea", "drink", 5.0)],
+        )
+        conn.executemany("INSERT INTO sales VALUES (?,?,?,?,?,?,?)", sales_rows)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _row(order_id, day, store, product, qty, amount, payment="现金"):
+    return {
+        "order_id": order_id,
+        "date": day,
+        "store_id": store,
+        "product_id": product,
+        "qty": qty,
+        "amount": amount,
+        "payment": payment,
+    }
+
+
+# -- 1. 清洗：多行订单不能被当成重复行 ---------------------------------------
+
+
+def test_cleaning_keeps_multiline_order_and_drops_exact_duplicates():
+    rows = [
+        _row("ORD1", "2026-06-01", " s01 ", "p01", "2", "¥10.00"),
+        _row("ORD1", "2026-06-01", "S01", "P02", "1", "5.00"),
+        # 七个字段完全一致，只留一条。
+        _row("ORD1", "2026-06-01", "S01", "P02", "1", "5.00"),
+    ]
+    kept, report = clean_rows(rows, {"S01"}, {"P01", "P02"})
+    assert len(kept) == 2
+    assert report.removed["6_duplicate_row"] == 1
+
+
+# -- 2. 指标口径：退款计入净营业额、订单按 order_id 去重、销量可减 -----------
+
+
+def test_metrics_summary_matches_kb001(tmp_path):
+    source = tmp_path / "pos.db"
+    _write_source_db(
+        source,
+        [
+            ("ORD1", "2026-06-01", "S01", "P01", "2", "10.00", "现金"),
+            ("ORD1", "2026-06-01", "S01", "P02", "1", "5.00", "现金"),
+            # 小写、带空格的编号是可恢复写法，必须留下。
+            ("ORD2", "2026-06-02", "s01", "p01", "1", "10.00", "现金"),
+            # 退款行：金额为负、数量为正，按退款行自己的日期归属。
+            ("ORD3", "2026-06-02", "S01", "P01", "1", "-4.00", "现金"),
+        ],
+    )
+    clean = tmp_path / "clean.db"
+    build_clean_db(source, clean)
+
+    metrics = DataTools(clean).query_metrics("2026-06-01", "2026-06-30")
+
+    assert metrics["net_revenue"] == 21.0      # 10 + 5 + 10 - 4
+    assert metrics["refund_amount"] == 4.0
+    assert metrics["orders"] == 2              # ORD1 两行算 1 单，退款不算单
+    assert metrics["qty"] == 3                 # 2 + 1 + 1 - 1
+    assert metrics["aov"] == 10.5              # 21 / 2
+
+
+def test_metrics_empty_range_returns_zero_and_null_aov(tmp_path):
+    source = tmp_path / "pos.db"
+    _write_source_db(source, [("ORD1", "2026-06-01", "S01", "P01", "1", "10.00", "现金")])
+    clean = tmp_path / "clean.db"
+    build_clean_db(source, clean)
+
+    metrics = DataTools(clean).query_metrics("2026-09-01", "2026-09-30")
+    assert metrics["net_revenue"] == 0
+    assert metrics["orders"] == 0
+    assert metrics["qty"] == 0
+    assert metrics["aov"] is None
+
+
+# -- 3. 健康检查：只数真正进入索引的文档 -------------------------------------
+
+
+def test_health_counts_indexed_documents_not_files(tmp_path):
+    (tmp_path / "KB-001.md").write_text("# 手册\n正文", encoding="utf-8")
+    (tmp_path / "KB-002.md").write_text("# 制度\n正文", encoding="utf-8")
+    (tmp_path / "README.md").write_text("不是文档", encoding="utf-8")
+
+    service = Service.__new__(Service)
+    service.settings = SimpleNamespace(
+        llm_mode="mock", today=date(2026, 9, 1), kb_dir=tmp_path
+    )
+    service.tools = SimpleNamespace(cleaning_report=lambda: {}, valid_sales_rows=lambda: 3)
+    service.index = SimpleNamespace(
+        docs_meta={"KB-001": {}, "KB-002": {}},
+        chunks=[object(), object(), object()],
+        key="0123456789ab",
+        warnings=[],
+    )
+    service.data_period = {"start": "2026-05-01", "end": "2026-08-31"}
+
+    health = Service.health(service)
+    assert health["kb_docs"] == 2        # 目录里有 3 个文件，但 README 不算文档
+    assert health["kb_chunks"] == 3
+    assert health["valid_sales_rows"] == 3
+
+
+# -- 4. 知识库加载：md / txt / html 三种格式都要进索引 ------------------------
+
+
+def test_loader_reads_txt_and_html_documents(tmp_path):
+    (tmp_path / "KB-001_manual.md").write_text("# 手册\n正文", encoding="utf-8")
+    (tmp_path / "KB-062_notice.txt").write_bytes("营业时间调整通知".encode("gb18030"))
+    (tmp_path / "KB-061_faq.html").write_text(
+        "<html><head><title>FAQ - 发票</title></head><body>"
+        "<script>var x = 1;</script><h1>发票怎么开</h1></body></html>",
+        encoding="utf-8",
+    )
+    (tmp_path / "README.md").write_text("不是文档", encoding="utf-8")
+
+    documents, warnings = load_knowledge_base(tmp_path)
+    by_id = {document.doc_id: document for document in documents}
+
+    assert set(by_id) == {"KB-001", "KB-061", "KB-062"}
+    assert {document.fmt for document in documents} == {"md", "txt", "html"}
+    assert "营业时间调整通知" in by_id["KB-062"].text
+    assert "发票怎么开" in by_id["KB-061"].text
+    assert "var x" not in by_id["KB-061"].text      # 脚本内容不算正文
+    assert any("README.md" in warning for warning in warnings)
+
+
+# -- 5. 索引：一篇文档的每个片段都要留下 -------------------------------------
+
+
+def test_index_keeps_every_chunk_of_a_document(tmp_path):
+    sections = [
+        "# 第 %d 节\n\n%s" % (index, "这是一段用于切块的正文，内容足够长，需要被切成多块。" * 8)
+        for index in range(1, 5)
+    ]
+    (tmp_path / "KB-900_long.md").write_text("\n\n".join(sections), encoding="utf-8")
+
+    index = build_index(tmp_path)
+    chunks = index.chunks_of("KB-900")
+
+    assert len(chunks) > 1
+    assert len({chunk.chunk_id for chunk in chunks}) == len(chunks)
+    assert index.chunks[0].chunk_id == "KB-900#1"
+
+
+# -- 6. 分词：中文按二元组切，查询才能命中 -----------------------------------
+
+
+def test_tokenize_chinese_as_bigrams():
+    assert tokenize("净营业额") == ["净营", "营业", "业额"]
+    assert tokenize("Salmon Poke") == ["salmon", "poke"]
+    assert tokenize("S03 六月停业") == ["s03", "六月", "月停", "停业"]
+
+
+def test_retrieval_matches_chinese_query(tmp_path):
+    (tmp_path / "KB-001_refund.md").write_text(
+        "# 退款政策\n\n外卖订单在订单送达后 24 小时内可以申请退款。", encoding="utf-8"
+    )
+    (tmp_path / "KB-002_holiday.md").write_text(
+        "# 门店通知\n\n本周五盘点，提前一小时闭店。", encoding="utf-8"
+    )
+
+    retriever = Retriever(build_index(tmp_path), date(2026, 9, 1))
+    result = retriever.search("外卖订单多久内可以退款", top_k=2)
+
+    assert result.hits[0].doc_id == "KB-001"
+    assert result.hits[0].score > 0
+
+
+# -- 7. 索引缓存：知识库内容变了，缓存必须失效 -------------------------------
+
+
+def test_index_cache_key_changes_when_knowledge_base_changes(tmp_path):
+    document = tmp_path / "KB-001.md"
+    document.write_text("# 退款\n\n旧口径：七天。", encoding="utf-8")
+    first = content_key(tmp_path)
+
+    document.write_text("# 退款\n\n新口径：三十天。", encoding="utf-8")
+
+    assert content_key(tmp_path) != first
+
+
+def test_load_index_rebuilds_when_document_changes(tmp_path):
+    kb_dir = tmp_path / "kb"
+    kb_dir.mkdir()
+    cache = tmp_path / "index.json"
+    document = kb_dir / "KB-001.md"
+    document.write_text("# 退款\n\n旧口径：七天。", encoding="utf-8")
+
+    old = load_index(kb_dir, cache)
+    document.write_text("# 退款\n\n新口径：三十天。", encoding="utf-8")
+    new = load_index(kb_dir, cache)
+
+    assert new.key != old.key
+    assert "三十天" in new.texts["KB-001"]
