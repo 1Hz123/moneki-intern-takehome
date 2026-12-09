@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 import threading
 import time
 import traceback
@@ -65,12 +66,15 @@ class TraceStore:
         self._data: "OrderedDict[str, dict]" = OrderedDict()
         self._lock = threading.Lock()
         self.capacity = capacity
-        self._counter = 0
 
     def new_id(self, today: str) -> str:
-        with self._lock:
-            self._counter += 1
-            return "t-%s-%04d" % (today.replace("-", ""), self._counter)
+        """不可猜的 trace_id。
+
+        trace 里有完整问句、回答、工具参数和模型原始输出；原来用
+        `t-20260901-0001` 这种递增编号，局域网里任何人从 0001 往上试
+        就能读到别人的问答。改成 128 位随机串，保留日期前缀只为看日志方便。
+        """
+        return "t-%s-%s" % (today.replace("-", ""), secrets.token_hex(16))
 
     def save(self, trace: Trace) -> None:
         with self._lock:
