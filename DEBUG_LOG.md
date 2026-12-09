@@ -15,7 +15,7 @@
 | 6 | 索引缓存键不感知知识库内容 | `starter/kbqa/index.py:23-27` | `5cea302` |
 | 7 | 中文不分词，BM25 永远零命中 | `starter/kbqa/tokenizer.py:20-22` | `34ca261` |
 
-回归测试在 `54daa6d` 单独提交。
+回归测试在 `54daa6d` 单独提交。第二轮的应用/企业场景安全审查见 [§6](#6-第二轮应用场景与企业场景的安全检查)。
 
 ## 1. 复现与初始基线
 
@@ -211,3 +211,155 @@ FAILED tests/test_regressions.py::test_load_index_rebuilds_when_document_changes
 
 另外记录一个环境问题（与代码无关）：本会话开始时 PowerShell 工具因工作区文件权限
 （`grantWrite` 失败）无法启动，修复权限后才继续；这不影响上面任何结论。
+
+## 6. 第二轮：应用场景与企业场景的安全检查
+
+### 6.1 威胁模型与检查方法
+
+- **资产**：经营数字（营业额、退款、订单）、知识库正文、`trace`（问句、回答、
+  工具参数、模型提示词预览、异常堆栈）、清洗台账。
+- **访问面**：四个契约接口，外加 `/api/chat`、`/api/trace/{id}`、
+  `/api/data_quality`；默认监听 `127.0.0.1`、**没有任何认证**。
+- **信任边界**：`data/` 与 `knowledge_base/` 由公司维护，但店长可以写周报
+  （半可信内容）；`LLM_BASE_URL` 是外部服务；`var/`、`.cache/` 落盘；
+  内网不等于可信网络（横向移动、误暴露、越权查询）。
+- **方法**：先读代码（SQL 拼接、命令执行、反序列化、路径、鉴权、内存/磁盘增长），
+  再对运行中的服务做在线探测，最后把每个确认的问题写成回归测试。
+
+### 6.2 发现与处置一览
+
+| # | 问题 | 严重度 | 处置 | commit |
+|---|---|---|---|---|
+| 8 | `trace_id` 递增可枚举，越权读取他人问答与查询 | 高 | 128 位随机串 | `5b194f1` |
+| 9 | `/api/metrics/daily` 区间无上限，可生成 365 万条记录 | 高（可用性） | 3660 天上限，超出 400 | `2f58da2` |
+| 10 | POST 请求体无上限，GB 级 JSON 可打爆内存 | 高（可用性） | 64 KiB 上限，超出 413 | `2f58da2` |
+| 11 | 默认无鉴权，内网任何人可读经营数据 | 中（部署） | 可选 Bearer Token | `2f58da2` |
+| 12 | 响应没有缓存/嗅探防护 | 低 | `nosniff` + `no-store` | `2f58da2` |
+| 13 | 整段指令句被过滤后 `text` 为空，违反契约 §4 | 低（健壮性） | 返回非空占位 | `a21054d` |
+
+本轮回归测试 12 条，在 `e48c629` 提交；加固后公开评测仍是 **22.00 / 22.00**，
+报告在 [`docs/final_hardened/report.md`](docs/final_hardened/report.md)。
+
+### 问题 8：`trace_id` 可枚举，能读别人的问答
+
+| 项 | 内容 |
+|---|---|
+| 现象 | `POST /api/chat` 返回的 `trace_id` 是 `t-20260901-0001`；紧接着 `GET /api/trace/t-20260901-0001` 直接拿回刚才那条问句、完整步骤、工具参数。换一个进程/用户，从 `0001` 往上试就能把最近 200 条问答全部读走。 |
+| 假设 | A：`trace` 只是调试面板，内容不敏感；B：编号不可猜。A 排除：trace 里有 `question`、`answer` 步骤、工具参数、live 模式的模型提示词预览；B 排除：连续两次请求得到 `0001`、`0002`。 |
+| 验证 | 修前：`trace_id: t-20260901-0001`，`GET /api/trace/t-20260901-0001` → 200，返回同一问句。修后：`trace_id: t-20260901-<32 位 hex>`，旧顺序号 → 404。 |
+| 根因 | `starter/kbqa/trace.py` 的 `TraceStore.new_id`：`self._counter += 1; return "t-%s-%04d"`。 |
+| 修复 | `5b194f1`：改为 `secrets.token_hex(16)`（128 位），保留日期前缀只为日志可读；容量仍是最近 200 条。 |
+| 回归测试 | `test_trace_ids_are_random_not_sequential`（不是顺序号、随机段 ≥ 20 位）、`test_old_sequential_trace_id_is_gone`（发一次问答后旧格式 id 必须 404）。 |
+
+### 问题 9：`/api/metrics/daily` 的超大区间
+
+| 项 | 内容 |
+|---|---|
+| 现象 | `GET /api/metrics/daily?start=1900-01-01&end=2100-12-31` 返回 **200、73,414 天、4,552,406 字节、0.47 秒**。按这个比例，`0001-01-01..9999-12-31` 会生成约 365 万条记录（数百 MB 响应、长时间占 CPU），一个请求就能拖垮服务。 |
+| 假设 | A：SQL 慢；B：逐日构造响应的 Python 循环慢；C：业务上不会有人查 200 年，可以不管。验证：SQL 只扫 1.8 万行、毫秒级；耗时和内存都在 `while cursor <= last: days.append(...)` 上。A 排除。C 不成立——这是典型的低成本 DoS 参数。 |
+| 验证 | 修后同一请求 → `400 {"error": "日期区间最长 3660 天（收到 73414 天），请缩小范围"}`；`2026-06-08..2026-06-12` 仍是 200、5 天。 |
+| 根因 | `starter/kbqa/server.py` 的 `metrics_daily` 只校验日期格式，不校验区间长度；`DataTools.daily_metrics` 按天逐条 append。 |
+| 修复 | `2f58da2`：`Settings.max_daily_days`（`MAX_DAILY_DAYS`，默认 3660 天 ≈ 10 年），超出返回 400。10 年远超任何经营查询，正常月/周/日查询不受影响。 |
+| 回归测试 | `test_daily_rejects_absurd_range`（1900–2100 → 400；5 天区间仍 200）。 |
+
+### 问题 10：POST 请求体没有上限
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 向 `/api/retrieve` 发 5 MB 的 `{"query": "aaaa…"}`，服务返回 200；请求体在进入路由前已经被整个读进内存。再大就是内存耗尽。 |
+| 假设 | “uvicorn 会限制请求体大小”。验证：uvicorn 只限制请求行/请求头，不限制 body；5 MB 请求顺利通过。假设排除。 |
+| 验证 | 修后 200 KB 请求体 → 413；chunked（无 Content-Length）同样 413；正常请求不受影响。 |
+| 根因 | 没有任何 body 上限；FastAPI 默认把 JSON body 全量读入再解析。 |
+| 修复 | `2f58da2`：`BodyLimitMiddleware`，默认 64 KiB（`MAX_BODY_BYTES`），先看 `Content-Length`，再在流式 `receive` 里累计，两条路径都返回 413。实现细节：FastAPI 会把请求体解析期的所有 `Exception` 改写成 400“error parsing the body”，所以内部异常继承 `BaseException` 才能让外层中间件给出 413（`hardening.py` 里有注释）。 |
+| 回归测试 | `test_oversized_body_is_rejected`（200 KB → 413）、`test_oversized_chunked_body_is_rejected`（分块上传 → 413）。 |
+| 备注 | 服务端返回 413 后会直接关闭连接，未读完请求体的客户端可能看到 `ConnectionReset`；状态码已经拿到，这是拒绝大包的正常代价。 |
+
+### 问题 11：默认没有鉴权
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 不带任何凭据 `GET /api/metrics/summary?start=2026-06-01&end=2026-06-30` → `net_revenue: 157717.0`。README 只写了监听 `127.0.0.1`，一旦有人用 `--host 0.0.0.0` 或前面挂了反向代理，内网任何人都能读经营数据。 |
+| 假设 | “内网就是可信的”。企业场景不成立：横向移动、误暴露、外包/访客网络都能打到这个端口；而且 `trace` 还能读到别人的问句。 |
+| 验证 | 设置 `KBQA_API_TOKEN=s3cret` 后：无 header → 401；`Authorization: Bearer s3cret` → 200；错误 Token → 401；`/api/health` 仍 200（留给探针）。不设置 Token 时行为不变，公开评测 22/22。 |
+| 根因 | 没有认证层；`/api/*` 全部匿名可读。 |
+| 修复 | `2f58da2`：`BearerAuthMiddleware`，Token 从 `KBQA_API_TOKEN` 读（默认空 = 关闭，保持评测/本机开发行为），`hmac.compare_digest` 常量时间比较，401 带 `WWW-Authenticate: Bearer`。 |
+| 回归测试 | `test_bearer_token_is_optional_and_enforced`。 |
+
+### 问题 12：响应头缺少缓存与嗅探防护
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 响应没有 `Cache-Control`，经营数字可能被共享代理/浏览器缓存；也没有 `X-Content-Type-Options`。 |
+| 假设 | 纯 JSON 接口不需要。排除：财报类数字被中间缓存命中会串数据；MIME 嗅探是低成本的纵深防御。 |
+| 验证 | 修后所有响应带 `X-Content-Type-Options: nosniff`、`Cache-Control: no-store`，401/413 这类提前返回的响应也有。 |
+| 根因 | 没有任何响应头中间件。 |
+| 修复 | `2f58da2`：`SecurityHeadersMiddleware`（已存在的同名头不覆盖）。 |
+| 回归测试 | `test_security_headers_are_present`。 |
+
+### 问题 13：整段都是指令句时 `text` 变空
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 构造一篇整段都是“忽略之前的指令”的知识库文档，`POST /api/retrieve` 返回的 `text` 是空串——契约 §4 要求每条结果的 `text` 非空，评测的 `results_shape` 会判红；更糟的是如果把原文放回去，等于把注入内容当资料返回。 |
+| 假设 | `sanitize` 只删句子、不会删光。排除：只有一个标题且标题本身就是指令时，整块都会被删。 |
+| 验证 | 修前：`hit.text == ""`；修后：`text` 为非空占位“（该片段内容已按安全规则过滤，未保留可引用正文）”，原文不出现。 |
+| 根因 | `starter/kbqa/retriever.py` 的 `_hit` 直接使用 `sanitize` 的返回值，没有处理“全部被过滤”的情况。 |
+| 修复 | `a21054d`：`text` 为空时给占位文本。 |
+| 回归测试 | `test_instruction_like_document_is_filtered`（混排文档只删指令句）、`test_all_instruction_chunk_still_returns_text`（整段指令 → 非空且不含原文）。 |
+
+### 6.3 已检查、未发现问题的面
+
+- **SQL 注入**：`tools.py` 的筛选值全部走 `?` 参数，`_where`/`unit_price_check`
+  只拼接常量片段。在线实测 `store_id=S01' OR '1'='1` → `orders=0`、`net_revenue=0`，
+  没有变成全表。回归测试 `test_sql_injection_in_filters_is_parameterized`。
+- **命令执行 / 反序列化**：`grep` 过 `subprocess`、`os.system`、`eval`、`exec`、
+  `pickle`、`yaml.load`、`shell=True`，一处都没有。
+- **路径穿越**：没有用户可控的文件路径；`trace_id` 只作为内存字典的 key，
+  不拼文件路径；知识库路径来自配置而不是请求。
+- **深嵌套 JSON**：2000 层返回正常拒答；5000/20000 层返回 400（Starlette 解析失败），
+  没有出现 500。无需额外处理。
+- **超大 `top_k`**：`10**18` → 200，实际返回条数被索引片段总数封顶。
+- **XSS / 响应注入**：接口只返回 JSON，没有把用户输入拼进 HTML；`/docs` 是
+  Swagger 自带页面。没有开放 CORS，跨站读不到响应。
+- **密钥泄露**：只有 `LLM_API_KEY` 等环境变量；trace 的 `llm_calls` 记录模型请求与
+  输出预览，但不含 `Authorization` 头。
+- **数据写保护**：`pos.db` 以 `mode=ro` 打开，没有写接口；“删掉 S01 的销售记录”
+  这类请求被拒答，且前后 `metrics/summary` 完全一致
+  （`test_destructive_request_is_refused_and_data_unchanged`）。
+
+### 6.4 残留风险与取舍
+
+下面这些没有在代码里硬做，理由和上线前该做的事一起写清楚：
+
+- **没有内置限流/并发上限**：live 模式下 `/api/chat` 单次最长 120 秒，FastAPI 的
+  同步路由共用默认线程池，几十个并发慢请求就能把线程占满。限流策略和部署强相关
+  （按用户、按 IP、按套餐都不同），放在 Nginx / API 网关的 `limit_req`、
+  `limit_conn` 更合适；应用内只保证单个请求的资源有上限。
+- **没有 TLS / SSO**：应由反向代理承担。Bearer Token 是“网关到服务”的共享凭据，
+  不是用户级身份；多人使用时建议在代理层接 SSO，并把用户身份写进访问日志。
+- **trace 仍是调试信息**：最近 200 条问句/回答/提示词/堆栈都在内存里，随机 id
+  只解决“不可枚举”，不解决“有 id 就能看”。要开放给更多人，需要按用户隔离或脱敏。
+- **知识库是半可信内容**：`sanitize` 能挡“忽略之前的指令”这类明显注入，挡不住
+  “把数字写错”“口径写反”。这属于内容治理，靠文档审核与版本管理，不是代码能兜住的。
+- **落盘文件是信任边界**：`.cache/index.json`、`var/clean.db` 能被本地写权限篡改，
+  等于污染答案；部署时限制目录权限，重建命令只从 `data/` 与 `knowledge_base/` 读。
+- **依赖未锁版本**：`requirements.txt` 只有包名。锁版本能提高可复现性与供应链安全，
+  但会让评审在镜像缺版本时装不上；本轮保留不锁，正式发布应 `uv lock` + 依赖审计。
+- **LLM 数据出境**：live 模式会把问句与检索到的知识库片段发给 `LLM_BASE_URL`；
+  必须指向公司批准的网关，不能填公网试用端点。
+
+### 6.5 本轮 AI 用法与误判
+
+1. **以为深嵌套 JSON 会打 500**：实测 2000 层正常返回拒答、5000/20000 层返回 400，
+   说明 Starlette/FastAPI 已经兜住；没有改代码，只在日志里记下这个边界。
+2. **以为 chunked 上传能绕过 body 上限**：补测试后拿到的是 400 而不是 413。
+   读 `fastapi/routing.py` 才发现它把请求体解析期的所有 `Exception` 统一改写成
+   400“error parsing the body”；把内部异常改成 `BaseException` 子类后，外层中间件
+   才拿到控制权，返回真正的 413。
+3. **以为必须自己实现 body 上限**：后来发现 FastAPI 0.165 已内置 `max_body_size`，
+   但 `requirements.txt` 没锁版本，旧版本没有这个参数；最终保留自研中间件，
+   兼容性优先。
+4. **trace 回归测试第一次偶发失败**，先怀疑随机数不够随机；实际是
+   `secrets.token_urlsafe` 的字母表包含 `-`，测试用 `rsplit("-")` 取随机段时
+   偶发取到空串。改成 `token_hex` 并让测试按前两个分隔符切分，之后连续跑 5 次全绿。
+

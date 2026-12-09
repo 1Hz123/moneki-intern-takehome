@@ -182,3 +182,30 @@ python eval/run_eval.py --base-url http://127.0.0.1:8000 --questions eval/public
 [`docs/baseline/report.md`](docs/baseline/report.md) 与
 [`docs/final/report.md`](docs/final/report.md)。
 
+## 附：安全与部署（企业场景）
+
+服务默认面向本机开发：监听 `127.0.0.1`，不做鉴权。要放进公司网络，至少做三件事：
+
+1. **设置访问令牌**：`KBQA_API_TOKEN=<随机串>`。设置之后，除 `/api/health`
+   以外的 `/api/*` 都要带 `Authorization: Bearer <token>`，否则 401。
+   不设置时保持开发行为（公开评测不需要任何配置）。
+2. **按需收紧资源上限**（都有默认值，环境变量覆盖）：
+   - `MAX_BODY_BYTES`：POST/PUT/PATCH 请求体上限，默认 65536 字节，超出 413；
+   - `MAX_DAILY_DAYS`：`/api/metrics/daily` 单次区间上限，默认 3660 天（约 10 年），
+     超出 400。
+3. **前置反向代理**：TLS、限流、访问日志、SSO 都放在网关；不要把 8000 端口
+   直接暴露到公网。服务本身不内置限流/并发上限，live 模式下 `/api/chat`
+   单次最长 120 秒，建议在 Nginx 上配 `limit_req` / `limit_conn`。
+
+已知边界：
+
+- `trace` 保留最近 200 次问答（含问句、回答、模型提示词预览、异常堆栈）。
+  `trace_id` 是 128 位随机串，无法枚举；但仍建议只在内网开放。
+- live 模式会把问句和检索到的知识库片段发给 `LLM_BASE_URL`，请指向公司批准的
+  模型网关，不要填公网试用端点。
+- `requirements.txt` 没有锁版本（为了评审能在任意镜像上安装）；正式发布应
+  `uv lock` 并做依赖审计。
+- 知识库是半可信内容（店长可以写周报），指令式句子会被过滤，但“数字造假”
+  这类内容问题只能靠知识库审核流程，不是代码能兜住的。
+
+
