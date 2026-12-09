@@ -20,6 +20,14 @@ make rebuild DATA_DIR=/path/to/data KB_DIR=/path/to/knowledge_base
 
 `DATA_DIR`、`KB_DIR`、`VAR_DIR` 也可以直接作为环境变量传给 `make run`。
 
+Windows（没有 `make`）用等价的模块命令：
+
+```powershell
+.venv\Scripts\python.exe -m kbqa.rebuild    # 等价于 make rebuild
+.venv\Scripts\python.exe -m pytest tests -q # 等价于 make test
+.venv\Scripts\python.exe -m uvicorn kbqa.server:app --host 127.0.0.1 --port 8000
+```
+
 ## 目录
 
 | 文件 | 干什么的 |

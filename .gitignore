@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# 运行产物
+starter/var/
+starter/pytest-of-*/
+
+# 临时评测输出（要留存的报告放在 docs/ 下）
+/report.json
+/report.md
+/tmp_eval*/

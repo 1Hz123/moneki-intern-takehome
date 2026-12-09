@@ -153,3 +153,32 @@ python3 eval/run_eval.py --base-url http://localhost:8000 --questions eval/publi
 ## 最后
 
 不要默认任何人说的都是对的，包括前同事的交接文档。
+
+## 附：本仓库实际怎么跑（Windows / PowerShell）
+
+上面是作业包的原始说明。这台机器是 Windows + PowerShell，`Makefile` 里的
+`.venv/bin/python` 不存在，实际用下面这组命令（细节见
+[`docs/RUNNING_WINDOWS.md`](docs/RUNNING_WINDOWS.md)）：
+
+```powershell
+cd starter
+uv venv --python 3.12
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt
+.venv\Scripts\python.exe -m kbqa.rebuild      # 等价于 make rebuild
+.venv\Scripts\python.exe -m pytest tests -q   # 接口冒烟 + 回归测试
+.venv\Scripts\python.exe -m uvicorn kbqa.server:app --host 127.0.0.1 --port 8000
+```
+
+另开一个终端（仓库根目录）：
+
+```powershell
+python eval/run_eval.py --base-url http://127.0.0.1:8000 --questions eval/public_questions.jsonl
+```
+
+换数据或知识库时，用环境变量 `DATA_DIR`、`KB_DIR` 指向新目录再执行同一条
+`kbqa.rebuild`。索引缓存按知识库文件内容自动失效，不用手工删缓存。
+
+修复过程与根因见 [`DEBUG_LOG.md`](DEBUG_LOG.md)；修复前后的评测报告分别是
+[`docs/baseline/report.md`](docs/baseline/report.md) 与
+[`docs/final/report.md`](docs/final/report.md)。
+
