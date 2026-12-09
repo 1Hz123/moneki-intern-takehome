@@ -213,6 +213,10 @@ class Retriever:
                     "dropped": dropped,
                 }
             )
+        if not text.strip():
+            # 整个片段都是指令式内容时不能返回空 text（契约 §4 要求每条都非空），
+            # 也不能把原文放回去；给一句占位，让调用方知道这段被过滤了。
+            text = "（该片段内容已按安全规则过滤，未保留可引用正文）"
         return Hit(
             doc_id=chunk.doc_id,
             chunk_id=chunk.chunk_id,
