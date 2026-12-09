@@ -240,6 +240,12 @@ FAILED tests/test_regressions.py::test_load_index_rebuilds_when_document_changes
 本轮回归测试 12 条，在 `e48c629` 提交；加固后公开评测仍是 **22.00 / 22.00**，
 报告在 [`docs/final_hardened/report.md`](docs/final_hardened/report.md)。
 
+“修复前确实是红的”证据：把代码退回加固前（`ee49b6d`）、只带新测试跑，
+得到 **8 failed, 4 passed**。红的是针对本轮修复的 8 条：trace 随机性、旧顺序号
+404、按天区间上限、两个请求体上限、可选 Token、安全响应头、整段指令占位；
+SQL 注入、知识库指令过滤、提示词套取拒答、删数据拒答这 4 条加固前就是绿的，
+保留它们是为了固定已经正确的行为。
+
 ### 问题 8：`trace_id` 可枚举，能读别人的问答
 
 | 项 | 内容 |
