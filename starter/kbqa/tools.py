@@ -51,7 +51,9 @@ class DataTools:
 
     def _where(self, start: str, end: str, store_id=None, product_id=None) -> tuple[str, list]:
         # 闭区间：两端都要算进去。
-        clause = ["date >= ?", "date <= ?"]
+        # amount_cents = 0 的行既不是销售行也不是退款行；正常情况下重建时已被剔除，
+        # 这里再挡一次，避免旧 clean.db 残留的 0 元行影响任何指标。
+        clause = ["date >= ?", "date <= ?", "amount_cents != 0"]
         params: list[Any] = [start, end]
         if store_id:
             clause.append("store_id = ?")
@@ -70,7 +72,12 @@ class DataTools:
         return json.loads(row[0]) if row else {}
 
     def valid_sales_rows(self) -> int:
-        return int(self.conn.execute("SELECT COUNT(*) FROM sales_clean").fetchone()[0])
+        # 契约 §1：清洗后保留的明细行（销售行 + 退款行）。0 元行两边都不是。
+        return int(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM sales_clean WHERE amount_cents != 0"
+            ).fetchone()[0]
+        )
 
     def stores(self) -> list[dict]:
         return [dict(r) for r in self.conn.execute("SELECT * FROM stores ORDER BY store_id")]
@@ -79,7 +86,9 @@ class DataTools:
         return [dict(r) for r in self.conn.execute("SELECT * FROM products ORDER BY product_id")]
 
     def data_period(self) -> dict:
-        row = self.conn.execute("SELECT MIN(date), MAX(date) FROM sales_clean").fetchone()
+        row = self.conn.execute(
+            "SELECT MIN(date), MAX(date) FROM sales_clean WHERE amount_cents != 0"
+        ).fetchone()
         return {"start": row[0], "end": row[1]}
 
     # -- 指标 -------------------------------------------------------------------
@@ -265,7 +274,8 @@ class DataTools:
 
     def first_sale_date(self, product_id: str) -> str | None:
         row = self.conn.execute(
-            "SELECT MIN(date) FROM sales_clean WHERE product_id = ? AND is_refund = 0",
+            "SELECT MIN(date) FROM sales_clean "
+            "WHERE product_id = ? AND is_refund = 0 AND amount_cents > 0",
             (product_id.strip().upper(),),
         ).fetchone()
         return row[0] if row and row[0] else None
@@ -284,7 +294,8 @@ class DataTools:
         rows = self.conn.execute(
             f"""
             SELECT date, amount_cents, qty, store_id FROM sales_clean
-            WHERE product_id = ? AND is_refund = 0 AND qty > 0 AND date >= ? AND date <= ?{clause}
+            WHERE product_id = ? AND is_refund = 0 AND qty > 0
+              AND amount_cents != 0 AND date >= ? AND date <= ?{clause}
             ORDER BY date
             """,
             params,
