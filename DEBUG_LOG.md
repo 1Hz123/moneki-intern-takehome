@@ -18,7 +18,8 @@
 回归测试在 `54daa6d` 单独提交。第二轮的应用/企业场景安全审查见 [§6](#6-第二轮应用场景与企业场景的安全检查)；
 第三轮的静态检查收口与一次偶发失败见 [§7](#7-第三轮静态检查收口与响应体上限的竞态)；
 第四轮的类型检查清零与接口冒烟见 [§8](#8-第四轮类型检查清零与接口冒烟)；
-第五轮的四个意图识别缺陷见 [§9](#9-第五轮四个意图识别缺陷)。
+第五轮的四个意图识别缺陷见 [§9](#9-第五轮四个意图识别缺陷)；
+第二轮作业的三类进阶问题（0 元明细 / doc_id / 历史版本）见 [§10](#10-第二轮作业三类进阶问题0-元明细--doc_id--历史版本)。
 
 ## 1. 复现与初始基线
 
@@ -744,5 +745,138 @@ mypy .                        37 source files, no issues
 pytest（根目录）              150 passed in 65.78s
 pytest（starter 下 tests ..\eval\tests）  150 passed in 68.13s
 ```
+
+## 10. 第二轮作业：三类进阶问题（0 元明细 / doc_id / 历史版本）
+
+第二轮反馈：基础 34/34，进阶 0/8。下面三类问题是自己按反馈构造数据与知识库复现的，
+没有依赖评测方的数据包。复现用例在 `starter/tests/test_round2.py`（commit `668ac9f`），
+在修复前的代码上 **6 failed**；三类问题按顺序修完后 50 条测试全绿。
+
+### 10.1 先构造复现（修复前的实测输出）
+
+- **0 元明细**：自造 `pos.db`，同一店同一商品写三行 `0.00` / `¥0.00` / `0`，
+  再加一笔正常销售 `10.00` 和一笔退款 `-5.00`。
+- **doc_id**：自造 `KB-074_营业时间调整通知.md`，YAML 头写 `doc_id: KB-047`。
+- **历史版本**：自造 `KB-500`（2025-10-01 生效，已废止→KB-501）与 `KB-501`
+  （2026-06-15 生效）；另造三版星式链和“只改 status、正文写现行版本”两种变体。
+
+修复前在 `668ac9f` 的工作树上跑出来的关键数字：
+
+```
+[zero] kept_rows = 5  sales = 4  refund = 1
+[zero] valid_sales_rows = 5
+[zero] summary = {net_revenue: 5.0, refund_amount: 5.0, orders: 4, aov: 1.25, qty: 4}
+[zero] daily   = 2026-06-20: orders=3, aov=0.0
+[docid] doc_ids = ['KB-047']，index keys = ['KB-047']，retrieve = ['KB-047']
+[history] 2026年5月... -> ['KB-501']   （当时有效的 KB-500 被过滤掉了）
+[history] 2026年7月... -> ['KB-501']
+```
+
+### 10.2 问题 22：金额为 0 的明细被当成销售行
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 进阶评测反馈：0 元明细被算进 `valid_sales_rows`、汇总的订单数和销量、按天指标（只有 0 元行的日期被算成有订单，客单价返回 `0` 而不是 `null`）。自造数据复现：清洗后保留 5 行（期望 2 行），汇总 `orders=4 / aov=1.25`（期望 `1 / 5.0`），`2026-06-20` 的 `orders=3 / aov=0.0`（期望 `0 / null`）。 |
+| 假设 | A：`parse_amount("0.00")` 会像空金额一样被当成 `empty` 剔除；B：解析成功但被当成正数销售行；C：SQL 聚合时把 0 元行算进了订单数。 |
+| 验证 | A 排除：`parse_amount("0.00") == (0, "ok")`、`parse_amount("¥0.00") == (0, "ok")`、`parse_amount("0") == (0, "ok")`，三种写法都能解析。B 命中：`is_refund = 1 if cents < 0 else 0`，`0 < 0` 为假，于是 `is_refund=0`，被当成销售行写进 `sales_clean`。C 是 B 的后果，不是独立原因。 |
+| 根因 | `starter/kbqa/cleaning.py` 的 `clean_rows`：只按 `status != "ok"` 剔除，没按 KB-001 §4 的“销售行 amount > 0、退款行 amount < 0”检查 0；`tools.py` 的聚合又默认表里只有这两类行。 |
+| 修复 | `f18483a`：清洗时 `cents == 0` 直接剔除，记入新增的 `7_zero_amount`；`kept_rows = kept_sales_rows + kept_refund_rows` 继续严格成立。同时在 `_where`、`valid_sales_rows`、`data_period`、`first_sale_date`、`unit_price_check` 加 `amount_cents != 0` 防御——`Service.rebuild(only_if_missing=True)` 会复用已存在的 `var/clean.db`，只改清洗代码挡不住旧库里的 0 元行。 |
+| 回归测试 | `test_zero_amount_rows_are_neither_sales_nor_refunds`：修复前在 `kept_rows` 断言处失败（5 != 2）；修复后 `kept_rows=2`、`7_zero_amount=3`、`valid_sales_rows=2`、`orders=1`、`qty=0`、`aov=5.0`、`06-20` 的 `orders=0/aov=null`。`test_metrics_ignore_zero_rows_even_in_a_stale_clean_db`：手工往 clean.db 插一条 0 元行，指标仍然只算 1 单。 |
+
+端到端复测：用这份数据起了第二个服务（`DATA_DIR` 指向临时目录），
+`/api/health` 返回 `valid_sales_rows: 2`，`/api/metrics/summary` 返回
+`orders: 1, qty: 0, aov: 5.0`，`/api/metrics/daily` 的 `06-20` 是 `orders: 0, aov: null`。
+
+### 10.3 问题 23：`doc_id` 取了 YAML 头而不是文件名
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 反馈里 KB-074 的检索结果返回 `doc_id: KB-047`。自造 `KB-074_营业时间调整通知.md`、文件头写 `doc_id: KB-047`，修复前 `load_knowledge_base`、索引 key、`/api/retrieve` 三处都是 `KB-047`。 |
+| 假设 | A：文件名解析失败，只能退回 YAML；B：代码优先用了 YAML 的 `doc_id`；C：评测读的是缓存里的旧编号。 |
+| 验证 | A 排除：`_DOC_ID.match("KB-074_...")` 能拿到 `KB-074`。B 命中：`doc_id = str(meta.get("doc_id") or (match.group(1) if match else "")).strip()`，YAML 优先。C 排除：重建索引后仍然是 `KB-047`，不是缓存问题。 |
+| 根因 | `starter/kbqa/loader.py` 的 `load_document`：注释写的是“文件名开头的编号”，代码却让 YAML 头覆盖文件名。 |
+| 修复 | `2bd1ccc`：文件名有 `KB-\d+` 时一律用文件名；YAML 头不一致时往 `kb_warnings` 里记一条告警（不阻塞加载），文件名没有编号时才退回 YAML。 |
+| 回归测试 | `test_doc_id_comes_from_filename_not_front_matter`：期望文档、索引 key、检索结果都是 `KB-074`，且 warnings 里同时出现 `KB-047` 与 `KB-074`。 |
+
+端到端复测：用这份知识库起第三个服务（`KB_DIR` 指向临时目录），
+`/api/retrieve` 的第一条是 `KB-074`，`/api/health` 的 `kb_docs` 从 35 变成 36，
+`kb_warnings` 里出现“文件头写的是 doc_id: KB-047……按契约以文件名为准”。
+
+### 10.4 问题 24：问某段时间的规定，没返回当时有效的版本
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 反馈里的三个例子都复现：问 2026 年 5 月退款期限，前 5 条没有 KB-012；问 2026 年 6 月充值赠送，前 5 条没有 KB-010；把 KB-013 改成已废止并加新版后，问 2026 年 7 月退款期限，前 5 条没有 KB-013。自造两版知识库时，5 月查询只返回了 v2 `KB-501`，v1 `KB-500` 被完全过滤。 |
+| 假设 | A：检索分数不够，v1 排在 5 名之外；B：`/api/retrieve` 没把问句里的时间传给检索器；C：版本过滤只认“直接下一版”，星式/只改状态的写法会算错失效日期。 |
+| 验证 | A 排除：自造知识库只有两篇文档，`KB-500` 不是“排在后面”，而是根本不在候选集里（`filtered` 里能看到“已被 KB-501 取代”）。B 命中：`Service.retrieve` 只调 `self.retriever.search(query, top_k=wanted)`，`as_of` 默认取“今天”2026-09-01，5 月问句也按 9 月过滤。C 命中：`Retriever.__init__` 只取 `docs_meta[superseded_by]["effective_from"]`，造“两版都指向最新版”的三版知识库时，v1 的失效日会被算成最新版的生效日，7 月仍能把 v1/v2 同时放进来。 |
+| 根因 | 三处叠加：① `service.py` 的 `/api/retrieve` 入口没有解析时间；② `retriever.py` 的版本链只处理直接后继；③ 已废止文档如果 YAML 里没写 `superseded_by`，只在正文写“现行版本见 KB-xxx”，原实现完全不认。 |
+| 修复 | `6d2129d`：① `Service.retrieve` 用 `parse_time` 解析问句，有明确日期/月份时把 `as_of`（区间最后一天，不超过今天）传进检索，并置 `historical=False`——日期已经说清是哪一版，不能让“以前/旧版”这类词把全部版本放回来；② `Retriever` 把互相指向的文档连成连通分量（版本族），在族内取“比本版更晚的最早生效日”作为失效时间，链式（v1→v2→v3）和星式（v1→v3、v2→v3）都成立；③ 已废止文档没有 `superseded_by` 时，从正文的“现行版本见/为 KB-xxx”“已被 KB-xxx 取代”兜底（KB README §2.4 要求旧版写明现行版本）。 |
+| 回归测试 | `test_retrieve_versions_by_effective_date`（5 月→KB-500、7 月→KB-501、无时间→现行版、“以前 + 明确日期”以日期为准）；`test_three_versions_all_point_to_latest`（5/7/9 月分别命中 v1/v2/v3，且另两版不在结果里）；`test_status_only_deprecation_uses_body_reference`（只改 status、正文写现行版本时，7 月仍用旧版、现在用新版）。 |
+
+真实知识库复测（默认 35 篇文档）：
+
+```
+2026年5月的时候外卖订单的退款期限是多久 -> ['KB-012', 'KB-001', 'KB-061', 'KB-014', 'KB-010']
+2026年6月的时候充500送多少             -> ['KB-050', 'KB-010', 'KB-051', 'KB-052', 'KB-003']
+2026年7月的时候外卖订单的退款期限是多久 -> ['KB-013', 'KB-001', 'KB-050', 'KB-053', 'KB-061']
+```
+
+另外把真实知识库复制到临时目录，模拟“退款政策再出一版、KB-013 改为已废止”
+（KB-012、KB-013 都指向新加的最新版，故意用星式写法）：5 月→`KB-012`，
+7 月→`KB-013`，9 月→新版；说明版本族不是只对链式写法有效。
+
+### 10.5 验证与仓库状态
+
+```powershell
+cd starter
+.venv\Scripts\python.exe -m kbqa.rebuild     # 35 篇 / 186 片段；public 数据 7_zero_amount=0
+.venv\Scripts\python.exe -m pytest tests -q  # 50 passed
+cd ..
+python eval/run_eval.py --base-url http://127.0.0.1:8000 \
+  --questions eval/public_questions.jsonl --out docs/final_round2
+                                             # 22.00 / 22.00（100%）
+```
+
+- `data/`、`knowledge_base/` 相对初始提交没有任何改动（`git diff --name-status 3af4d5c..HEAD -- data knowledge_base` 为空）。
+- 提交历史里发现前一次全仓库 lint 提交顺手改了 `eval/`（评测脚本和它自己的测试），
+  已整体还原到初始提交（`092a90f`），最终 `git diff 3af4d5c..HEAD -- eval` 为空。
+- 新增的构建产物只有 `docs/final_round2/`（换回原始评测脚本后重跑的 22/22 报告）。
+- 还原后 `eval/tests` 在本机 Windows 上有一条既有失败：`test_huge_response_body` 期望客户端
+  因为“超过 2 MB”中止，实测收到的是 `WinError 10054` 连接重置（服务端发大包、客户端先关连接）。
+  这条测的是评测脚本自己的客户端，不是本服务；本服务的响应体远小于 2 MB，公开 22 题不受影响。
+  按作业要求不改 `eval/`，只记录现象。
+
+### 10.6 取舍
+
+- **0 元行单独记 `7_zero_amount`，不塞进 `2_empty_amount`**：两者语义不同（一个是“没有金额”，
+  一个是“金额就是 0”），报告里分开才能解释清楚为什么这行既不算销售也不算退款。
+  该检查放在“金额解析成功之后、数量/外键检查之前”，避免 0 元行参与后面的去重计数。
+- **查询侧也加 `amount_cents != 0`**：清洗只为新库负责，`var/clean.db` 可能是旧的；
+  防御放在 SQL 层，成本是一次常量比较，收益是换数据/不重建也不会算错。
+- **版本族用连通分量，不用固定链**：知识库目录说明只要求“旧版写明现行版本”，
+  没说只能写成直接下一版；连通分量同时覆盖链式、星式、混写。
+- **正文兜底只对“已废止/作废”的文档生效**：正常文档里出现“见 KB-xxx”只是引用，
+  不能当成取代关系，否则会把无关文档连进版本族、误伤检索。
+- **有明确日期时 `historical=False`**：`historical=True` 的语义是“不知道具体哪一版，把旧版都放回来”，
+  和“2026 年 5 月”这种明确时间点冲突；日期优先，词再像“以前”也不能盖过它。
+- **`as_of` 只取“区间最后一天”**：问“5 月”就在 5 月 31 日这个时点判断哪一版有效；
+  问“5 月到 7 月”则按 7 月 31 日判断，属于跨版本区间的合理默认，不额外拆成两段。
+
+### 10.7 本轮 AI 用法与误判
+
+1. **以为 `parse_amount("0.00")` 会被当成空金额**：读代码后排除——空字符串才返回 `empty`，
+   `"0.00"` 返回 `(0, "ok")`；真正的问题是后面的 `cents < 0` 判断。这个假设如果没验证，
+   很容易只改 `parse_amount` 而漏掉 `is_refund` 这条线。
+2. **一开始只想改清洗**：后来意识到 `Service.rebuild(only_if_missing=True)` 会复用旧
+   `var/clean.db`，于是补了查询侧过滤和“手工插 0 元行进旧库”的回归测试；这是从部署路径
+   反推出来的，不是测试先报错。
+3. **版本族最初想按“排序后的下一个元素”取失效日**：推演时发现没有 `effective_from` 的文档
+   会让顺序错位（把无日期文档排到最后，前一版就拿不到失效日），改成“族内比本版更晚的最早生效日”。
+4. **星式版本链不是从公开题里看出来的**：公开知识库只有 KB-012→KB-013 这种直接链，
+   所以我一开始的直接后继实现能过第一轮；第二轮按反馈自己造了“两版都指向最新版”的三版库，
+   才把直接后继的缺陷逼出来。
+5. **发现 `eval/` 被改过**：不是本轮功能判断，但属于交付风险——对比 `3af4d5c..HEAD` 的
+   `git diff --name-status` 时看到 `M eval/run_eval.py`，确认只是格式/类型改动后整体还原，
+   避免评测脚本与官方版本不一致。
 
 
