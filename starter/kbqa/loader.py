@@ -238,8 +238,21 @@ def load_document(path: Path) -> Document | None:
         text = parser.text()
         meta = {"title": html_title.split("-")[0].strip() or html_title}
 
+    # 契约开头：doc_id 指知识库文件名开头的编号，与文件格式无关。
+    # YAML 头里的 doc_id 只是文档自己声明的，和文件名不一致时以文件名为准
+    # （否则检索会把 KB-074 报成文件头里的 KB-047，契约直接判错）。
     match = _DOC_ID.match(path.name)
-    doc_id = str(meta.get("doc_id") or (match.group(1) if match else "")).strip()
+    filename_id = match.group(1) if match else ""
+    declared_id = str(meta.get("doc_id") or "").strip()
+    if filename_id:
+        doc_id = filename_id
+        if declared_id and declared_id != filename_id:
+            warnings.append(
+                "%s：文件头写的是 doc_id: %s，与文件名编号 %s 不一致；按契约以文件名为准"
+                % (path.name, declared_id, filename_id)
+            )
+    else:
+        doc_id = declared_id
     if not doc_id:
         return None
 
