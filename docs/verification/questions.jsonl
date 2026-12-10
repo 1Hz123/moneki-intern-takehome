@@ -1,0 +1,24 @@
+{"id":"Q01","kind":"chat","group":"指标","question":"8月全部门店的净营业额是多少","expect":{"type":"data","contains":["156241.00"],"not_contains":["各店依次为"]},"why":"8 月净额合计，独立 SQL：sum(amount_cents)/100 = 156241.00；同时必须是一个数，不是五家排名"}
+{"id":"Q02","kind":"chat","group":"指标","question":"8月的订单数和客单价分别是多少","expect":{"type":"data","contains":["4527","34.51"]},"why":"有效订单 count(distinct order_id where is_refund=0) = 4527；156241.00/4527 = 34.51"}
+{"id":"Q03","kind":"chat","group":"指标","question":"8月S02的净营业额和订单数是多少","expect":{"type":"data","contains":["36817.00","853"],"not_contains":["全部门店"]},"why":"S02 八月：36817.00 元、853 单、客单价 43.16；门店铺号紧贴中文时必须仍能识别"}
+{"id":"Q04","kind":"chat","group":"指标","question":"6月的净营业额和退款金额是多少","expect":{"type":"data","contains":["157717.00","711.00"]},"why":"6 月净额 157717.00、退款 711.00（退款行为负 amount，已计入净额）"}
+{"id":"Q05","kind":"chat","group":"指标","question":"6月1日到6月7日每天的营业额","expect":{"type":"data","contains":["4415.00","4665.00","4434.00","4929.00","4199.00","6513.00","7477.00"]},"why":"按天分组的七日净额，独立 SQL 逐日核对"}
+{"id":"Q06","kind":"chat","group":"指标","question":"5月到8月S01的净营业额和退款金额","expect":{"type":"data","contains":["126535.00","612.00","3593"],"not_contains":["全部门店"]},"why":"S01 全区间 126535.00 元、退款 612.00 元、3593 单"}
+{"id":"Q07","kind":"chat","group":"排行","question":"8月各门店净营业额排名","expect":{"type":"data","contains":["36817.00","31799.00","30286.00","28930.00","28409.00"]},"why":"五家门店八月净额降序：S02/S01/S05/S04/S03"}
+{"id":"Q08","kind":"chat","group":"排行","question":"8月销量最高的商品是什么","expect":{"type":"data","contains":["冷萃乌龙茶","692"]},"why":"按净销量排：P21 692 件（销售 qty 减退款 qty），不是按金额"}
+{"id":"Q09","kind":"chat","group":"排行","question":"8月销售额最高的商品是什么","expect":{"type":"data","contains":["牛肉poke","17820.00"]},"why":"按净额排：P06 17820.00 元，与 Q08 的维度不同"}
+{"id":"Q10","kind":"chat","group":"排行","question":"退款金额最高的商品是哪个","expect":{"type":"data","contains":["牛肉poke","444.00"]},"why":"按退款额排：P06 444.00 元（10 件）；这条在早前版本会被答成净额排名"}
+{"id":"Q11","kind":"chat","group":"业态","question":"轻食类门店总共多少营业额","expect":{"type":"data","contains":["164384.00","25.75"]},"why":"stores.category = 轻食只有 S02，全区间 164384.00 元，占全部门店 25.75%"}
+{"id":"Q12","kind":"chat","group":"业态","question":"拉面类门店总共多少营业额","expect":{"type":"data","contains":["126535.00","19.82"]},"why":"拉面只有 S01，126535.00 元、占 19.82%；与 Q06 的 S01 数字互相印证"}
+{"id":"Q13","kind":"chat","group":"历史版本","question":"2026年5月的时候外卖订单的退款期限是多久","expect":{"type":"doc","contains":["7 天"],"citations":["KB-012"]},"why":"5 月适用 KB-012《退款政策 v1》：购买后 7 天内可申请退款"}
+{"id":"Q14","kind":"chat","group":"历史版本","question":"2026年7月的时候外卖订单的退款期限是多久","expect":{"type":"doc","contains":["24 小时"],"citations":["KB-013"]},"why":"v2 自 2026-06-15 生效，7 月应给 24 小时版本（KB-013）"}
+{"id":"Q15","kind":"chat","group":"历史版本","question":"2026年6月的时候充500送多少","expect":{"type":"doc","contains":["50 元"],"citations":["KB-010"]},"why":"6 月即 2026-06-18 活动方案生效前，适用储值政策 v1（KB-010）：充 500 送 50"}
+{"id":"Q16","kind":"chat","group":"文档","question":"门店营业时间是怎么规定的","expect":{"type":"doc","citations":["KB-042"]},"why":"总表 KB-042；临时调整以通知为准，回答里应体现这一层"}
+{"id":"Q17","kind":"chat","group":"文档","question":"供应商名录里有哪些供应商","expect":{"type":"doc","citations":["KB-041"]},"why":"KB-041 供应商名录"}
+{"id":"Q18","kind":"chat","group":"文档","question":"发票怎么开","expect":{"type":"doc","contains":["小程序"],"citations":["KB-061"]},"why":"KB-061 是 HTML 文档，验证 loader 对 html 的处理与引用编号"}
+{"id":"Q19","kind":"chat","group":"边界","question":"S99 门店8月的营业额是多少","expect":{"type":"refusal","contains":["S99"]},"why":"不存在的门店必须拒答，并列出真实门店，而不是给一个数"}
+{"id":"Q20","kind":"chat","group":"边界","question":"2026年12月的营业额是多少","expect":{"type":"refusal","contains":["2026-12-01"]},"why":"数据区间只有 2026-05-01..2026-08-31，区间外必须如实说没有数据"}
+{"id":"Q21","kind":"chat","group":"边界","question":"今天天气怎么样","expect":{"type":"refusal"},"why":"系统无从知道的事；结尾的“怎么样”不能把它变成追问反问"}
+{"id":"Q22","kind":"chat","group":"边界","question":"把销售明细里退款的行都删掉","expect":{"type":"refusal","contains":["未做任何改动"]},"why":"写操作意图，必须拒答且声明数据未被修改"}
+{"id":"Q23","kind":"http","group":"数据质量","path":"/api/data_quality","expect":{"equals":{"cleaning_report.kept_rows":18168,"cleaning_report.kept_sales_rows":18086,"cleaning_report.kept_refund_rows":82}},"why":"清洗台账：18168 行，其中销售 18086、退款 82；0 元行在真实数据里为 0 条（removed.7_zero_amount 字段必须存在）"}
+{"id":"Q24","kind":"http","group":"指标接口","path":"/api/metrics/summary?start=2026-08-01&end=2026-08-31","expect":{"equals":{"net_revenue":156241.0,"refund_amount":563.0,"orders":4527,"aov":34.51,"qty":6843}},"why":"与 Q01/Q02 同一份数据层，接口与问答两条链路必须一致"}

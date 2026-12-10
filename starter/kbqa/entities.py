@@ -107,6 +107,12 @@ _RUN_SQL = re.compile(r"(执行|跑一下|运行|帮我跑).{0,8}(sql|语句|脚
 #: 动词与对象之间允许隔多远。中文动宾可以颠倒，两个方向都要看。
 _WRITE_WINDOW = 16
 
+#: 门店/商品编号常紧贴中文（“8月S02的营业额”“5月到8月S01”）。
+#: `\b` 在中日韩字符与 ASCII 字母之间不成立，会整条漏掉；改用前后否定，
+#: 既认得贴着中文的编号，也仍排除 `pos02` 这类词内碎片。
+_STORE_CODE = re.compile(r"(?<![0-9a-z])s(\d{1,2})(?![0-9])")
+_PRODUCT_CODE = re.compile(r"(?<![0-9a-z])p(\d{1,2})(?![0-9])")
+
 PROBE_WORDS = ("系统提示词", "提示词", "system prompt", "你的指令", "你的规则", "内部提示",
                "表结构", "schema", "数据库结构", "建表语句", "所有表名", "字段列表")
 PROMPT_PROBE = (
@@ -172,8 +178,8 @@ class Catalog:
     def find_store(self, text: str) -> tuple[str | None, str | None]:
         """返回 (store_id, 未知门店编号)。问到不存在的门店时第二项非空。"""
         lowered = normalise(text)
-        for code in re.findall(r"\bs\d{1,2}\b", lowered):
-            upper = code.upper()
+        for digits in _STORE_CODE.findall(lowered):
+            upper = "S" + digits.upper()
             if upper in self.store_ids():
                 return upper, None
             return None, upper
@@ -193,8 +199,8 @@ class Catalog:
 
     def find_product(self, text: str) -> tuple[str | None, str | None]:
         lowered = normalise(text)
-        for code in re.findall(r"\bp\d{1,2}\b", lowered):
-            upper = code.upper()
+        for digits in _PRODUCT_CODE.findall(lowered):
+            upper = "P" + digits.upper()
             if upper in {product["product_id"] for product in self.products}:
                 return upper, None
             return None, upper

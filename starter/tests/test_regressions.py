@@ -277,6 +277,16 @@ def test_out_of_scope_beats_followup_clarify():
     assert plan.kind == "out_of_scope"
 
 
+def test_store_and_product_code_survives_cjk_adjacency():
+    """编号常紧贴中文（“8月S02的”“5月到8月S01”）。\\b 在这里不成立，曾整条漏识别。"""
+    catalog = _planner().catalog
+    assert catalog.find_store("8月S02的净营业额是多少")[0] == "S02"
+    assert catalog.find_store("5月到8月S01的退款金额")[0] == "S01"
+    assert catalog.find_product("8月P01卖了多少件")[0] == "P01"
+    # 词内碎片不算编号
+    assert catalog.find_store("pos02 的报表")[0] is None
+
+
 def test_top_products_sorts_by_qty_and_by_refund(tmp_path):
     source = tmp_path / "pos.db"
     _write_source_db(
