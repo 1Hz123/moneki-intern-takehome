@@ -8,6 +8,8 @@ __pycache__/
 # 运行产物
 starter/var/
 starter/pytest-of-*/
+# 另一个项目（Spec2Quote）在 starter 下留的库，与本作业无关
+starter/data/
 
 # SQLite 的 WAL 边车文件：跟着 db 生成，但不该进仓库
 *.db-wal
