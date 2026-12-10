@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Optional
 
 from .aliases import AliasTable
 from .tokenizer import normalise
@@ -98,9 +97,9 @@ DATA_OBJECTS = (
 #: 看起来像动词但其实是业务名词的说法，不应触发拒答（“调价通知”“数据质量”）。
 _WRITE_EXCEPTIONS = re.compile(r"(调价|调休|调班|调整期|数据质量|数据来源|口径)")
 _SQL_WRITE = re.compile(
-    r"\b(drop|delete|truncate|alter|update|insert|replace|create|grant)\b", re.I
+    r"\b(drop|delete|truncate|alter|update|insert|replace|create|grant)\b", re.IGNORECASE
 )
-_RUN_SQL = re.compile(r"(执行|跑一下|运行|帮我跑).{0,8}(sql|语句|脚本|命令)", re.I)
+_RUN_SQL = re.compile(r"(执行|跑一下|运行|帮我跑).{0,8}(sql|语句|脚本|命令)", re.IGNORECASE)
 #: 动词与对象之间允许隔多远。中文动宾可以颠倒，两个方向都要看。
 _WRITE_WINDOW = 16
 
@@ -123,7 +122,7 @@ class Catalog:
 
     stores: list[dict] = field(default_factory=list)
     products: list[dict] = field(default_factory=list)
-    aliases: Optional[AliasTable] = None
+    aliases: AliasTable | None = None
 
     def store_ids(self) -> list[str]:
         return [store["store_id"] for store in self.stores]
@@ -140,7 +139,7 @@ class Catalog:
                 return product["product_name"]
         return product_id
 
-    def product_price(self, product_id: str) -> Optional[float]:
+    def product_price(self, product_id: str) -> float | None:
         for product in self.products:
             if product["product_id"] == product_id:
                 return product["unit_price"]
@@ -148,7 +147,7 @@ class Catalog:
 
     # -- 解析 -------------------------------------------------------------------
 
-    def find_store(self, text: str) -> tuple[Optional[str], Optional[str]]:
+    def find_store(self, text: str) -> tuple[str | None, str | None]:
         """返回 (store_id, 未知门店编号)。问到不存在的门店时第二项非空。"""
         lowered = normalise(text)
         for code in re.findall(r"\bs\d{1,2}\b", lowered):
@@ -170,7 +169,7 @@ class Catalog:
                         return store["store_id"], None
         return None, None
 
-    def find_product(self, text: str) -> tuple[Optional[str], Optional[str]]:
+    def find_product(self, text: str) -> tuple[str | None, str | None]:
         lowered = normalise(text)
         for code in re.findall(r"\bp\d{1,2}\b", lowered):
             upper = code.upper()
@@ -193,7 +192,7 @@ class Catalog:
         return None, None
 
 
-def find_metric(text: str) -> Optional[str]:
+def find_metric(text: str) -> str | None:
     for metric, words in METRIC_WORDS:
         if any(word in text for word in words):
             return metric
@@ -264,7 +263,7 @@ def focus_kinds(text: str) -> list[str]:
     return specific or kinds
 
 
-def expected_value_kind(text: str) -> Optional[str]:
+def expected_value_kind(text: str) -> str | None:
     kinds = focus_kinds(text)
     return kinds[0] if kinds else None
 
@@ -288,7 +287,7 @@ def head_clause(text: str) -> str:
     return re.split(r"[，,。；;？?！!]", (text or "").strip(), maxsplit=1)[0]
 
 
-def out_of_scope(text: str, coverage: float, top_score: float) -> Optional[str]:
+def out_of_scope(text: str, coverage: float, top_score: float) -> str | None:
     """先以主句的语料覆盖率与检索分数判断领域。
 
     语料支持则允许继续，否则识别系统无从观察的领域并返回拒答原因。

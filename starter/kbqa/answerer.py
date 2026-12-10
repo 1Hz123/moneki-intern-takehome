@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import time
 from datetime import date
-from typing import Optional
 
 from . import render
 from .docfacts import DocFacts, carries
@@ -34,7 +33,7 @@ class Answerer(HybridAnswers):
         catalog: Catalog,
         today: date,
         data_period: dict,
-        facts: Optional[DocFacts] = None,
+        facts: DocFacts | None = None,
     ):
         self.tools = tools
         self.retriever = retriever
@@ -56,7 +55,7 @@ class Answerer(HybridAnswers):
     def _scope(self, plan: Plan, window=None) -> str:
         window = window or plan.window
         store = (
-            "%s %s" % (plan.store_id, self.catalog.store_name(plan.store_id))
+            f"{plan.store_id} {self.catalog.store_name(plan.store_id)}"
             if plan.store_id
             else "全部门店"
         )
@@ -97,8 +96,7 @@ class Answerer(HybridAnswers):
                 continue
             used_terms |= new_terms
             lines.append(
-                "%s《%s》%s：%s"
-                % (
+                "{}《{}》{}：{}".format(
                     candidate["doc_id"],
                     candidate["meta"].get("title", ""),
                     self.facts.version_note(candidate["meta"]),
@@ -113,8 +111,7 @@ class Answerer(HybridAnswers):
             successor = superseded.get("superseded_by")
             if successor:
                 lines.append(
-                    "这一版已经废止，现行规定见 %s《%s》，两者口径不同，报表一律按现行版。"
-                    % (successor, self.retriever.index.docs_meta.get(successor, {}).get("title", ""))
+                    "这一版已经废止，现行规定见 {}《{}》，两者口径不同，报表一律按现行版。".format(successor, self.retriever.index.docs_meta.get(successor, {}).get("title", ""))
                 )
         want = expected_value_kind(plan.standalone)
         if len(citations) > 1 and want and all(carries(want, c["quote"]) for c in citations):
@@ -123,7 +120,7 @@ class Answerer(HybridAnswers):
                 for cited in citations
             ]
             if dates[0] and dates[1] and dates[0] > dates[1]:
-                lines.append("两份文档口径不一致时，以生效日期更新的 %s 为准。" % citations[0]["doc_id"])
+                lines.append("两份文档口径不一致时，以生效日期更新的 {} 为准。".format(citations[0]["doc_id"]))
         return "\n".join(lines), citations, best_score
 
     def _candidates(self, plan: Plan, result: SearchResult, require_value: bool) -> list[dict]:
@@ -193,7 +190,7 @@ class Answerer(HybridAnswers):
         if plan.intent in ("refusal", "clarify"):
             return Answer(answer=plan.refusal or "无法回答这个问题。", answer_type=plan.intent)
         if plan.kind in ("target", "price", "anomaly"):
-            return getattr(self, "_answer_%s" % plan.kind)(plan, trace)
+            return getattr(self, f"_answer_{plan.kind}")(plan, trace)
         if plan.intent == "doc":
             answer = self._answer_doc(plan, trace)
             return self._merge_data_side(plan, answer, trace)
@@ -204,7 +201,7 @@ class Answerer(HybridAnswers):
         """一句话里既问了数字又问了规定时，把文档那一半也答上。"""
         if not plan.slots.get("two_part") or answer.answer_type != "data":
             return answer
-        body, citations, confidence = self._doc_block(plan, self._search(plan, trace=trace))
+        body, citations, _confidence = self._doc_block(plan, self._search(plan, trace=trace))
         if not citations:
             return answer
         answer.answer = answer.answer + "\n" + body
@@ -240,10 +237,13 @@ class Answerer(HybridAnswers):
                 answer_type="clarify",
             )
         evidence: list[dict] = []
-        start, end = plan.window
+        window = plan.window
+        assert window is not None, "数据题必须带时间区间（由 planner 保证）"
+        start, end = window
         scope = self._scope(plan)
         if plan.kind == "compare":
             first, second = plan.window, plan.compare_window
+            assert first is not None and second is not None, "对比题必须有两个区间（由 planner 保证）"
             result = self._call(
                 evidence,
                 "compare_periods",
@@ -308,17 +308,13 @@ class Answerer(HybridAnswers):
 
     # -- 纯文档 -----------------------------------------------------------------
 
-    def _should_refuse(self, plan: Plan, confidence: float, top_score: float) -> Optional[str]:
+    def _should_refuse(self, plan: Plan, confidence: float, top_score: float) -> str | None:
         """三个信号一起判断“知识库里到底有没有这件事”。"""
         vocab = self.facts.vocab_coverage(plan.slots.get("clean_question") or plan.standalone)
         if vocab < VOCAB_HARD_GATE:
-            return "问题里的关键词在知识库里一个都找不到（词表覆盖率 %.2f）" % vocab
+            return f"问题里的关键词在知识库里一个都找不到（词表覆盖率 {vocab:.2f}）"
         if vocab < VOCAB_SOFT_GATE and top_score < RETRIEVAL_SOFT_GATE:
-            return "词表覆盖率 %.2f、检索最高分 %.1f 都偏低（最佳句子覆盖率 %.2f）" % (
-                vocab,
-                top_score,
-                confidence,
-            )
+            return f"词表覆盖率 {vocab:.2f}、检索最高分 {top_score:.1f} 都偏低（最佳句子覆盖率 {confidence:.2f}）"
         return None
 
     def _answer_doc(self, plan: Plan, trace=None) -> Answer:
@@ -339,6 +335,6 @@ class Answerer(HybridAnswers):
                 answer="这个问题我没抓住重点：是想查某段时间的经营数字，还是想看某条规定？"
                 "补一个指标、时间或者门店，我就能答。",
                 answer_type="clarify",
-                notes=["检索最高分 %.1f，且问题里没有指标、时间或门店" % top_score],
+                notes=[f"检索最高分 {top_score:.1f}，且问题里没有指标、时间或门店"],
             )
         return Answer(answer=body, answer_type="doc", citations=citations)

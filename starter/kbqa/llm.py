@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 
@@ -27,10 +27,10 @@ RETRYABLE_KINDS = ("empty_content", "insufficient_system_resource", "transport")
 class LLMError(Exception):
     kind: str
     detail: str
-    status: Optional[int] = None
+    status: int | None = None
 
     def __str__(self) -> str:  # pragma: no cover - 只用于日志
-        return "%s: %s" % (self.kind, self.detail)
+        return f"{self.kind}: {self.detail}"
 
     @property
     def retryable(self) -> bool:
@@ -58,7 +58,7 @@ class LLMClient:
     def endpoint(self) -> str:
         return self.base_url + "/chat/completions"
 
-    def _body(self, messages: list[dict], tools: Optional[list[dict]]) -> dict:
+    def _body(self, messages: list[dict], tools: list[dict] | None) -> dict:
         body: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -72,9 +72,9 @@ class LLMClient:
     def chat(
         self,
         messages: list[dict],
-        tools: Optional[list[dict]] = None,
-        timeout: Optional[float] = None,
-        on_call: Optional[Any] = None,
+        tools: list[dict] | None = None,
+        timeout: float | None = None,
+        on_call: Any | None = None,
     ) -> LLMReply:
         started = time.perf_counter()
         body = self._body(messages, tools)
@@ -91,7 +91,7 @@ class LLMClient:
                 self.endpoint,
                 json=body,
                 headers={
-                    "Authorization": "Bearer %s" % self.api_key,
+                    "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json",
                 },
                 timeout=httpx.Timeout(timeout or self.timeout, connect=15.0),
@@ -99,17 +99,17 @@ class LLMClient:
         except httpx.TimeoutException as exc:
             record.update(error="timeout", detail=str(exc))
             self._note(on_call, record, started)
-            raise LLMError("timeout", "等待模型响应超时：%s" % exc) from exc
+            raise LLMError("timeout", f"等待模型响应超时：{exc}") from exc
         except httpx.HTTPError as exc:
             record.update(error="transport", detail=str(exc))
             self._note(on_call, record, started)
-            raise LLMError("transport", "调用模型失败：%s" % exc) from exc
+            raise LLMError("transport", f"调用模型失败：{exc}") from exc
 
         record["status"] = response.status_code
         if response.status_code != 200:
             # D13：400/401/402/422/429/500/503 都在这里变成结构化错误。
             detail = _error_detail(response)
-            record.update(error="http_%d" % response.status_code, detail=detail)
+            record.update(error=f"http_{response.status_code}", detail=detail)
             self._note(on_call, record, started)
             raise LLMError("http_error", detail, status=response.status_code)
 
@@ -119,7 +119,7 @@ class LLMClient:
         except ValueError as exc:
             record.update(error="bad_json", detail=response.text[:200])
             self._note(on_call, record, started)
-            raise LLMError("bad_json", "模型返回的不是合法 JSON：%s" % response.text[:200]) from exc
+            raise LLMError("bad_json", f"模型返回的不是合法 JSON：{response.text[:200]}") from exc
 
         choices = payload.get("choices") or []
         if not choices:
@@ -145,9 +145,9 @@ class LLMClient:
 
         if finish not in GOOD_FINISH:
             # D11：length / content_filter / insufficient_system_resource / aborted 一律按错误处理。
-            raise LLMError(finish or "unknown_finish", "模型异常结束：finish_reason=%s" % finish)
+            raise LLMError(finish or "unknown_finish", f"模型异常结束：finish_reason={finish}")
         if not content.strip() and not tool_calls:
-            raise LLMError("empty_content", "模型返回了空正文（finish_reason=%s）" % finish)
+            raise LLMError("empty_content", f"模型返回了空正文（finish_reason={finish}）")
         return LLMReply(
             message=message,
             finish_reason=finish,
@@ -159,9 +159,9 @@ class LLMClient:
     def chat_with_retry(
         self,
         messages: list[dict],
-        tools: Optional[list[dict]] = None,
-        budget: Optional[float] = None,
-        on_call: Optional[Any] = None,
+        tools: list[dict] | None = None,
+        budget: float | None = None,
+        on_call: Any | None = None,
     ) -> LLMReply:
         """暂时性故障重试一次，且只在时间预算够的时候重试。"""
         per_call = min(self.timeout, budget) if budget else self.timeout
@@ -183,19 +183,18 @@ class LLMClient:
 
 def _preview(text: str, limit: int = 4000) -> str:
     text = text or ""
-    return text if len(text) <= limit else text[:limit] + "…（截断，共 %d 字）" % len(text)
+    return text if len(text) <= limit else text[:limit] + f"…（截断，共 {len(text)} 字）"
 
 
 def _error_detail(response: httpx.Response) -> str:
     try:
         payload = response.json()
     except ValueError:
-        return "HTTP %d：%s" % (response.status_code, response.text[:200])
+        return f"HTTP {response.status_code}：{response.text[:200]}"
     error = payload.get("error") if isinstance(payload, dict) else None
     if isinstance(error, dict):
-        return "HTTP %d：%s（code=%s）" % (
-            response.status_code,
-            error.get("message", ""),
-            error.get("code", ""),
+        return (
+            f"HTTP {response.status_code}：{error.get('message', '')}"
+            f"（code={error.get('code', '')}）"
         )
-    return "HTTP %d：%s" % (response.status_code, json.dumps(payload, ensure_ascii=False)[:200])
+    return f"HTTP {response.status_code}：{json.dumps(payload, ensure_ascii=False)[:200]}"

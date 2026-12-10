@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from typing import Optional
 
 from .entities import focus_kinds
 from .tokenizer import STOP_CHARS, content_tokens, tokenize
@@ -108,7 +107,7 @@ class DocFacts:
 
     def rank(
         self, query: str, doc_id: str, limit: int = 3, require_value: bool = False
-    ) -> list[tuple[float, str]]:
+    ) -> list[tuple[float, Unit]]:
         """在一篇文档里挑最能回答问题的句子。
 
         问句的焦点决定答案长什么样：问“为什么”就要因果句，问“多少钱”就要带金额的句子，
@@ -122,7 +121,7 @@ class DocFacts:
         units = self.units(doc_id)
         if kinds and require_value:
             units = [unit for unit in units if self.focus_of(unit, kinds)]
-        scored: list[tuple[float, int, str]] = []
+        scored: list[tuple[float, int, Unit]] = []
         for position, unit in enumerate(units):
             if len(unit.text) < 8 and unit.kind != "table":
                 continue  # 半截短语（HTML 的标签、页脚碎片）不是答案
@@ -151,12 +150,12 @@ class DocFacts:
         # 分数相同时取文档里更靠前的那一句：一段话的第一句通常就是结论。
         scored.sort(key=lambda item: (-item[0], item[1]))
         picked = []
-        for score, position, unit in scored[:limit]:
+        for score, position, ranked_unit in scored[:limit]:
             target = self._answer_after_question(units, position)
             picked.append((score, self._with_lead(units, target)))
         return picked
 
-    def extend_to_cause(self, unit: Unit, prefer: Optional[list] = None) -> Unit:
+    def extend_to_cause(self, unit: Unit, prefer: list | None = None) -> Unit:
         """问“为什么”时，如果命中的只是一句决议，把写原因的那句一并引上。
 
         “会议决定……下架”回答的是“做了什么”，同一条议题里的“毛利率低于 35%、
@@ -233,7 +232,7 @@ class DocFacts:
         source = re.sub(r"\s+", "", self.index.texts.get(doc_id, ""))
         return re.sub(r"\s+", "", quote) in source
 
-    def cite(self, doc_id: str, quote: str) -> Optional[dict]:
+    def cite(self, doc_id: str, quote: str) -> dict | None:
         quote = quote.strip()
         if not quote or not self.verbatim(doc_id, quote):
             return None
@@ -251,16 +250,16 @@ class DocFacts:
                 for index in marks
                 if index < len(header) and cells[index] in {"✓", "✔", "√", "有"}
             ]
-            return "%s：%s。" % (
+            return "{}：{}。".format(
                 " ".join(keys),
                 ("含有 " + "、".join(yes)) if yes else "对照表里列出的项目都不含",
             )
         pairs = [
-            "%s %s" % (header[index], cell)
+            f"{header[index]} {cell}"
             for index, cell in enumerate(cells)
             if index < len(header) and cell and index > 0
         ]
-        return "%s：%s。" % (cells[0], "，".join(pairs))
+        return "{}：{}。".format(cells[0], "，".join(pairs))
 
     def table_header_for(self, doc_id: str, line: str) -> list[str]:
         for unit in self.units(doc_id):
@@ -277,12 +276,12 @@ class DocFacts:
         status = meta.get("status") or ""
         parts = []
         if meta.get("effective_from"):
-            parts.append("%s 起生效" % meta["effective_from"])
+            parts.append("{} 起生效".format(meta["effective_from"]))
         if status and status != "现行":
             parts.append(status)
             if meta.get("superseded_by"):
-                parts.append("已由 %s 取代" % meta["superseded_by"])
-        return "（%s）" % "，".join(parts) if parts else ""
+                parts.append("已由 {} 取代".format(meta["superseded_by"]))
+        return "（{}）".format("，".join(parts)) if parts else ""
 
     def vocab_coverage(self, text: str) -> float:
         """问题里的词，有多少在知识库的词表里出现过。

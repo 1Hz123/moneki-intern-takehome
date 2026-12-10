@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Callable, Optional
 
 from . import entities as E
 from .followup import FollowUps
@@ -28,16 +28,16 @@ class Plan:
     search_query: str
     intent: str = "data"
     kind: str = "summary"
-    window: Optional[tuple[str, str]] = None
-    compare_window: Optional[tuple[str, str]] = None
-    as_of: Optional[date] = None
-    year: Optional[int] = None
-    store_id: Optional[str] = None
-    product_id: Optional[str] = None
+    window: tuple[str, str] | None = None
+    compare_window: tuple[str, str] | None = None
+    as_of: date | None = None
+    year: int | None = None
+    store_id: str | None = None
+    product_id: str | None = None
     metric: str = "net_revenue"
     needs_data: bool = False
     needs_docs: bool = False
-    refusal: Optional[str] = None
+    refusal: str | None = None
     notes: list[str] = field(default_factory=list)
     slots: dict = field(default_factory=dict)
 
@@ -68,7 +68,7 @@ class Planner:
         catalog: E.Catalog,
         today: date,
         data_period: dict,
-        scout: Optional[Callable[[str], tuple[float, float]]] = None,
+        scout: Callable[[str], tuple[float, float]] | None = None,
     ) -> None:
         self.catalog = catalog
         self.today = today
@@ -77,7 +77,7 @@ class Planner:
         #: 给一句话“探个底”：返回（词表覆盖率，检索最高分）。越界判断要靠它。
         self.scout = scout or (lambda text: (1.0, 100.0))
 
-    def plan(self, question: str, history: Optional[list[dict]] = None) -> Plan:
+    def plan(self, question: str, history: list[dict] | None = None) -> Plan:
         standalone, inherited = self.followups.resolve(question, history or [])
         plan = Plan(question=question, standalone=standalone, search_query=standalone)
         history = history or []
@@ -86,17 +86,17 @@ class Planner:
             plan.refusal = "这句像是追问，但这个会话里没有上文。请把问题补完整，例如“7 月的净营业额是多少”。"
             return plan
         if standalone != question:
-            plan.notes.append("这是一句追问，已按上一轮补全为：%s" % standalone)
+            plan.notes.append(f"这是一句追问，已按上一轮补全为：{standalone}")
 
         # 越界判断放在追问还原之后：“那 7 月呢”要先补成完整问题才判得准。
         head = E.head_clause(standalone)
         reason = E.out_of_scope(standalone, *self.scout(head))
         if reason:
             plan.intent, plan.kind = "refusal", "out_of_scope"
-            plan.notes.append("越界判断：%s" % reason)
+            plan.notes.append(f"越界判断：{reason}")
             plan.refusal = (
-                "这个问题超出了系统能回答的范围：%s。数据库里只有 %s 至 %s 的销售明细，"
-                "所以我不能回答。" % (reason, self.data_period["start"], self.data_period["end"])
+                "这个问题超出了系统能回答的范围：{}。数据库里只有 {} 至 {} 的销售明细，"
+                "所以我不能回答。".format(reason, self.data_period["start"], self.data_period["end"])
             )
             return plan
 
@@ -118,21 +118,21 @@ class Planner:
         if unknown_store:
             plan.intent = "refusal"
             plan.kind = "unknown_entity"
-            plan.refusal = "数据库里没有 %s 这家门店，现有门店是 %s。" % (
+            plan.refusal = "数据库里没有 {} 这家门店，现有门店是 {}。".format(
                 unknown_store,
-                "、".join("%s %s" % (s["store_id"], s["store_name"]) for s in self.catalog.stores),
+                "、".join("{} {}".format(s["store_id"], s["store_name"]) for s in self.catalog.stores),
             )
             return plan
         if unknown_product:
             plan.intent = "refusal"
             plan.kind = "unknown_entity"
-            plan.refusal = "商品表里没有 %s 这个商品编号。" % unknown_product
+            plan.refusal = f"商品表里没有 {unknown_product} 这个商品编号。"
             return plan
 
         self._fill_measure(plan, spec, inherited)
         if plan.slots.get("needs_month"):
             plan.intent, plan.kind = "clarify", "need_month"
-            plan.refusal = "只说了“%s 号”，没说是哪个月。数据区间是 %s 至 %s，请把月份补上。" % (
+            plan.refusal = "只说了“{} 号”，没说是哪个月。数据区间是 {} 至 {}，请把月份补上。".format(
                 plan.slots.get("loose_day", ""),
                 self.data_period["start"],
                 self.data_period["end"],
@@ -169,8 +169,7 @@ class Planner:
         metric = E.find_metric(text)
         plan.metric = metric or inherited.get("metric") or "net_revenue"
         plan.notes.append(
-            "识别：指标=%s 门店=%s 商品=%s 时间=%s"
-            % (
+            "识别：指标={} 门店={} 商品={} 时间={}".format(
                 metric or "未指定",
                 plan.store_id or "全部",
                 plan.product_id or "全部",
@@ -188,7 +187,7 @@ class Planner:
         if plan.slots["historical"]:
             plan.notes.append("问的是过去那一版的规定，已把已废止的文档放回检索范围。")
         elif dated and E.wants_historical(text):
-            plan.notes.append("问的是 %s 当时的规定，按 effective_from 选当时生效的版本。" % spec.as_of)
+            plan.notes.append(f"问的是 {spec.as_of} 当时的规定，按 effective_from 选当时生效的版本。")
 
     def _choose_kind(self, plan: Plan, spec: TimeSpec) -> None:
         """先判断这是“问数字”还是“问规定”，再细分到具体的取数方式。"""
@@ -292,7 +291,7 @@ class Planner:
         if end < self.data_period["start"] or start > self.data_period["end"]:
             plan.intent = "refusal"
             plan.kind = "out_of_period"
-            plan.refusal = "数据库里只有 %s 至 %s 的销售明细，%s 至 %s 没有任何数据。" % (
+            plan.refusal = "数据库里只有 {} 至 {} 的销售明细，{} 至 {} 没有任何数据。".format(
                 self.data_period["start"],
                 self.data_period["end"],
                 start,
@@ -307,19 +306,11 @@ class Planner:
         plan.slots["clean_question"] = text.strip() or plan.standalone
         parts = [plan.slots["clean_question"]]
         if plan.store_id:
-            parts.append("%s %s" % (plan.store_id, self.catalog.store_name(plan.store_id)))
+            parts.append(f"{plan.store_id} {self.catalog.store_name(plan.store_id)}")
         if plan.product_id:
             parts.append(self.catalog.product_name(plan.product_id))
         for key, words in INTENT_KEYWORDS.items():
-            if key == "price" and plan.kind == "price":
-                parts.extend(words)
-            elif key == "target" and plan.kind == "target":
-                parts.extend(words)
-            elif key == "anomaly" and plan.kind == "anomaly":
-                parts.extend(words)
-            elif key == "payment" and plan.kind == "payment":
-                parts.extend(words)
-            elif key == "hours" and E.has_any(plan.standalone, ("营业到", "几点", "营业时间", "开门", "关门")):
+            if key == "price" and plan.kind == "price" or key == "target" and plan.kind == "target" or key == "anomaly" and plan.kind == "anomaly" or key == "payment" and plan.kind == "payment" or key == "hours" and E.has_any(plan.standalone, ("营业到", "几点", "营业时间", "开门", "关门")):
                 parts.extend(words)
         plan.search_query = " ".join(parts)
 

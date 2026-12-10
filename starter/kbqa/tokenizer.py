@@ -15,11 +15,11 @@ TOKENIZER_VERSION = "tokenizer-3"
 
 #: 中文里几乎不携带信息的字。只用在“查询覆盖率”上，索引照常保留全部词。
 STOP_CHARS = frozenset("的了吗呢是在有和与及或就都也还把被给对从向于个些这那哪什么怎样如何多少几请帮我你他它可以能要想会一下少吧啊呀们么样过得着为所")
-STOP_WORDS = frozenset("the a an of to in is are and or for on at it this that how what".split())
+STOP_WORDS = frozenset(["the", "a", "an", "of", "to", "in", "is", "are", "and", "or", "for", "on", "at", "it", "this", "that", "how", "what"])
 
 #: 汉字区间：基本区、扩展 A、兼容区。
 _CJK_RANGES = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
-_CJK_RUN = re.compile("[%s]+" % _CJK_RANGES)
+_CJK_RUN = re.compile(f"[{_CJK_RANGES}]+")
 #: 英文与数字按连续字母数字切；标点、空白都是分隔符。
 _LATIN_RUN = re.compile(r"[a-z0-9]+")
 

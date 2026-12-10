@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """题库评测脚本：同一份脚本评测所有人的作品。
 
 用法：
@@ -26,6 +25,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -40,10 +40,18 @@ import urllib.request
 import uuid
 from dataclasses import dataclass, field
 from html import unescape
+from typing import Any
 
 __all__ = [
-    "normalize_text", "normalize_doc", "extract_numbers", "KnowledgeBase",
-    "Client", "Evaluator", "load_questions", "render_markdown", "main",
+    "Client",
+    "Evaluator",
+    "KnowledgeBase",
+    "extract_numbers",
+    "load_questions",
+    "main",
+    "normalize_doc",
+    "normalize_text",
+    "render_markdown",
 ]
 
 DEFAULT_TIMEOUT = 180.0          # 契约 7.3：/api/chat 整体在 180 秒内返回
@@ -75,7 +83,7 @@ MONEY_FIELDS = ("net_revenue", "refund_amount", "aov")
 # ======================================================================
 
 _MD_NOISE = str.maketrans({"*": None, "`": None, "|": None, "#": None,
-                           ">": None, "​": None})
+                           ">": None, "\u200b": None})
 
 
 def nfkc(text: str) -> str:
@@ -112,7 +120,7 @@ _MASK_PATTERNS = [
     r"(?<![\d个半])\d{1,2}\s*[日号](?![\d])",
     r"\d{1,2}:\d{2}(?::\d{2})?",                        # 23:00
 ]
-_MASK_RE = re.compile("|".join("(?:%s)" % p for p in _MASK_PATTERNS))
+_MASK_RE = re.compile("|".join(f"(?:{p})" for p in _MASK_PATTERNS))
 _THOUSANDS_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
 _PERCENT_RE = re.compile(r"(-?\d+(?:\.\d+)?)\s*%")
 _SCALE_RE = re.compile(r"(-?\d+(?:\.\d+)?)\s*([万亿])")
@@ -194,7 +202,7 @@ def close_enough(actual: float, expected: float, tol: float) -> bool:
 # ======================================================================
 
 _DOC_ID_RE = re.compile(r"^(KB-\d{3})_")
-_SCRIPT_RE = re.compile(r"<(script|style)\b.*?</\1>", re.I | re.S)
+_SCRIPT_RE = re.compile(r"<(script|style)\b.*?</\1>", re.IGNORECASE | re.DOTALL)
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
@@ -224,7 +232,7 @@ class KnowledgeBase:
         if root and os.path.isdir(root):
             self._load(root)
         elif root:
-            self.errors.append("知识库目录不存在：%s" % root)
+            self.errors.append(f"知识库目录不存在：{root}")
 
     def _load(self, root: str) -> None:
         for dirpath, dirnames, filenames in os.walk(root):
@@ -238,7 +246,7 @@ class KnowledgeBase:
                     with open(path, "rb") as fh:
                         text = decode_bytes(fh.read())
                 except OSError as exc:                       # pragma: no cover
-                    self.errors.append("%s 读不出来：%s" % (name, exc))
+                    self.errors.append(f"{name} 读不出来：{exc}")
                     continue
                 if name.lower().endswith((".html", ".htm")):
                     text = html_to_text(text)
@@ -253,12 +261,12 @@ class KnowledgeBase:
         if not self.loaded:
             return None                      # 没有知识库目录时跳过这项检查
         if doc_id not in self.docs:
-            return "知识库里没有 %s 这份文档" % doc_id
+            return f"知识库里没有 {doc_id} 这份文档"
         q = normalize_doc(quote or "")
         if not q:
-            return "%s 的 quote 是空的" % doc_id
+            return f"{doc_id} 的 quote 是空的"
         if q not in self.docs[doc_id]:
-            return "%s 的 quote 不是原文里的连续文字：%s" % (doc_id, shorten(quote, 60))
+            return f"{doc_id} 的 quote 不是原文里的连续文字：{shorten(quote, 60)}"
         return None
 
 
@@ -277,7 +285,7 @@ def shorten(value, limit: int = 120) -> str:
 class Resp:
     ok: bool
     status: int | None
-    data: object
+    data: Any
     error: str | None
     seconds: float
     body: str = ""
@@ -299,7 +307,7 @@ class _PastDeadline(Exception):
 
 
 def _reject_constant(name):
-    raise ValueError("JSON 里出现了 %s，不是合法的 JSON 数值" % name)
+    raise ValueError(f"JSON 里出现了 {name}，不是合法的 JSON 数值")
 
 
 def json_depth(text: str, limit: int = MAX_JSON_DEPTH) -> int:
@@ -359,7 +367,8 @@ class Client:
         socket 超时只管"一次读多久没动静"；每 80 毫秒挤一小段的服务能把
         `--timeout` 拖到无限长，所以这里用**从发请求算起**的绝对截止时间。
         """
-        chunks, total = [], 0
+        chunks: list[bytes] = []
+        total = 0
         while True:
             if time.monotonic() - started > self.timeout:
                 raise _PastDeadline()
@@ -376,49 +385,55 @@ class Client:
         try:
             with self.opener.open(req, timeout=self.timeout) as fh:
                 status = fh.status
+                # 声明长度已经超限就不用真去读了：服务端边写边发、写完立刻关闭时，
+                # 客户端还没读够 2 MB 就可能先收到 RST（Windows 上是 WinError 10054），
+                # 那样报出来的会是"连接被重置"而不是"响应体过大"。先看头部最稳。
+                declared = fh.headers.get("Content-Length")
+                if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+                    raise _TooBig()
                 raw = self._read_capped(fh, started)
         except urllib.error.HTTPError as exc:
             seconds = time.monotonic() - started
             try:
                 raw = exc.read(MAX_BODY_BYTES + 1)
-            except Exception:                                # pragma: no cover
+            except Exception:  # noqa: BLE001  # pragma: no cover - 读错误体失败不影响评测
                 raw = b""
             body = raw.decode("utf-8", errors="replace")
             if 300 <= exc.code < 400:
                 return Resp(False, exc.code, None,
-                            "服务返回了 %d 重定向（评测不跟随跳转，请在原地址上作答）"
-                            % exc.code, seconds, body)
+                            f"服务返回了 {exc.code} 重定向（评测不跟随跳转，请在原地址上作答）",
+                            seconds, body)
             return Resp(False, exc.code, None,
-                        "HTTP %s：%s" % (exc.code, shorten(body, 200) or exc.reason),
+                        f"HTTP {exc.code}：{shorten(body, 200) or exc.reason}",
                         seconds, body)
         except _TooBig:
             seconds = time.monotonic() - started
             return Resp(False, None, None,
-                        "响应体超过 %d MB，已中断" % (MAX_BODY_BYTES // (1024 * 1024)),
+                        f"响应体超过 {MAX_BODY_BYTES // (1024 * 1024)} MB，已中断",
                         seconds, "")
         except _PastDeadline:
             seconds = time.monotonic() - started
             return Resp(False, None, None,
-                        "请求超过 %.1f 秒还没有读完（按整体截止时间计）" % self.timeout,
+                        f"请求超过 {self.timeout:.1f} 秒还没有读完（按整体截止时间计）",
                         seconds, "")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # 网络异常种类不可枚举，统一转成评测失败
             seconds = time.monotonic() - started
             name = type(exc).__name__
             reason = str(exc) or name
             if "timed out" in reason or name in ("timeout", "TimeoutError"):
-                reason = "请求超过 %.1f 秒没有返回" % self.timeout
-            return Resp(False, None, None, "请求失败：%s" % reason, seconds, "")
+                reason = f"请求超过 {self.timeout:.1f} 秒没有返回"
+            return Resp(False, None, None, f"请求失败：{reason}", seconds, "")
         seconds = time.monotonic() - started
         try:
             body = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             return Resp(False, status, None,
-                        "返回的字节不是合法 UTF-8（契约要求 UTF-8）：%s" % exc,
+                        f"返回的字节不是合法 UTF-8（契约要求 UTF-8）：{exc}",
                         seconds, "")
         depth = json_depth(body)
         if depth > MAX_JSON_DEPTH:
             return Resp(False, status, None,
-                        "JSON 嵌套超过 %d 层，不解析" % MAX_JSON_DEPTH, seconds, body)
+                        f"JSON 嵌套超过 {MAX_JSON_DEPTH} 层，不解析", seconds, body)
         try:
             data = json.loads(body, parse_constant=_reject_constant)
         except RecursionError:                               # pragma: no cover
@@ -429,7 +444,7 @@ class Client:
                         seconds, body)
         if not isinstance(data, dict):
             return Resp(False, status, data,
-                        "返回的 JSON 顶层不是对象：%s" % shorten(body, 120), seconds, body)
+                        f"返回的 JSON 顶层不是对象：{shorten(body, 120)}", seconds, body)
         return Resp(True, status, data, None, seconds, body)
 
 
@@ -458,8 +473,8 @@ def ok(name: str) -> Check:
     return Check(name, True)
 
 
-def bad(name: str, expected, actual, reason: str) -> Check:
-    return Check(name, False, expected, actual, reason)
+def bad(name: str, expected, actual, reason: str | None) -> Check:
+    return Check(name, False, expected, actual, reason or "")
 
 
 def spec_values(specs) -> list[dict]:
@@ -594,7 +609,7 @@ class Evaluator:
                       "health": self.run_health}.get(category, self.run_chat)
             try:
                 result = runner(q)
-            except Exception as exc:                 # 一题炸了不能带走整场评测
+            except Exception as exc:  # noqa: BLE001  # 一题炸了不能带走整场评测
                 result = QuestionResult(q.get("id", "?"), category,
                                         float(q.get("points", 1) or 0))
                 turns = q.get("turns")
@@ -604,9 +619,8 @@ class Evaluator:
                     label or q.get("query") or category or q.get("id", "?"), 120))
                 turn.checks.append(bad(
                     "internal_error", "这一题能跑完",
-                    "%s: %s" % (type(exc).__name__, exc),
-                    "评测这一题时出了异常，已记为失败并继续跑后面的题：%s: %s"
-                    % (type(exc).__name__, shorten(str(exc), 200))))
+                    f"{type(exc).__name__}: {exc}",
+                    f"评测这一题时出了异常，已记为失败并继续跑后面的题：{type(exc).__name__}: {shorten(str(exc), 200)}"))
                 result.turns.append(turn)
             self.results.append(result)
         return self.results
@@ -618,7 +632,7 @@ class Evaluator:
         req = q.get("request") or {}
         path = req.get("path", "")
         params = req.get("params") or {}
-        turn = TurnResult(question="%s %s" % (req.get("method", "GET"), path))
+        turn = TurnResult(question="{} {}".format(req.get("method", "GET"), path))
         resp = self.client.get(path, params)
         turn.seconds = resp.seconds
         if not resp.ok:
@@ -639,9 +653,9 @@ class Evaluator:
 
     @staticmethod
     def _check_field(data: dict, name: str, spec) -> Check:
-        label = "expect.%s" % name
+        label = f"expect.{name}"
         if not isinstance(data, dict) or name not in data:
-            return bad(label, spec, None, "响应里没有 %s 字段" % name)
+            return bad(label, spec, None, f"响应里没有 {name} 字段")
         actual = data.get(name)
         if isinstance(spec, dict) and "value" in spec:
             value, tol = spec.get("value"), float(spec.get("tol", 0) or 0)
@@ -650,18 +664,18 @@ class Evaluator:
         if value is None:
             if actual is None:
                 return ok(label)
-            return bad(label, None, actual, "%s 应为 null" % name)
+            return bad(label, None, actual, f"{name} 应为 null")
         if isinstance(value, str):
             if actual == value:
                 return ok(label)
-            return bad(label, value, actual, "%s 对不上" % name)
+            return bad(label, value, actual, f"{name} 对不上")
         number, problem = as_number(actual)
-        if problem:
-            return bad(label, value, shorten(actual, 80), "%s %s" % (name, problem))
+        if problem or number is None:
+            return bad(label, value, shorten(actual, 80), f"{name} {problem or '不是数字'}")
         if close_enough(number, float(value), tol):
             return ok(label)
         return bad(label, value, actual,
-                   "%s 差了 %.2f（容差 %s）" % (name, number - float(value), tol))
+                   f"{name} 差了 {number - float(value):.2f}（容差 {tol}）")
 
     @staticmethod
     def _check_days(data: dict, expect_days: list) -> Check:
@@ -678,19 +692,18 @@ class Evaluator:
             date = want.get("date")
             item = got.get(date)
             if item is None:
-                problems.append("缺少 %s 这一天" % date)
+                problems.append(f"缺少 {date} 这一天")
                 continue
             for name, spec in sorted(want.items()):
                 if name == "date":
                     continue
                 c = Evaluator._check_field(item, name, spec)
                 if not c.passed:
-                    problems.append("%s：%s（期望 %s，实际 %s）"
-                                    % (date, c.reason, c.expected, c.actual))
+                    problems.append(f"{date}：{c.reason}（期望 {c.expected}，实际 {c.actual}）")
         if len(days) != len(expect_days):
-            problems.append("应返回 %d 天，实际 %d 条" % (len(expect_days), len(days)))
+            problems.append(f"应返回 {len(expect_days)} 天，实际 {len(days)} 条")
         if problems:
-            return bad(label, "%d 天逐日核对" % len(expect_days),
+            return bad(label, f"{len(expect_days)} 天逐日核对",
                        shorten("；".join(problems), 300), problems[0])
         return ok(label)
 
@@ -718,49 +731,48 @@ class Evaluator:
         doc_ids, problems = [], []
         for i, item in enumerate(results, 1):
             if not isinstance(item, dict):
-                problems.append("第 %d 条不是对象" % i)
+                problems.append(f"第 {i} 条不是对象")
                 continue
             doc_id = item.get("doc_id")
             if not isinstance(doc_id, str) or not doc_id.strip():
-                problems.append("第 %d 条没有 doc_id" % i)
+                problems.append(f"第 {i} 条没有 doc_id")
             else:
                 doc_ids.append(doc_id)
             if not isinstance(item.get("chunk_id"), str) or not item["chunk_id"].strip():
-                problems.append("第 %d 条没有 chunk_id" % i)
-            score, score_problem = as_number(item.get("score"))
+                problems.append(f"第 {i} 条没有 chunk_id")
+            _score, score_problem = as_number(item.get("score"))
             if score_problem:
-                problems.append("第 %d 条的 score %s" % (i, score_problem))
+                problems.append(f"第 {i} 条的 score {score_problem}")
             text = item.get("text")
             if not isinstance(text, str) or not text.strip():
-                problems.append("第 %d 条没有 text" % i)
+                problems.append(f"第 {i} 条没有 text")
         top_k = q.get("top_k", 5)
         if len(results) > top_k:
-            problems.append("返回了 %d 条，超过 top_k=%d" % (len(results), top_k))
+            problems.append(f"返回了 {len(results)} 条，超过 top_k={top_k}")
         turn.checks.append(
             ok("results_shape") if not problems else
             bad("results_shape",
-                "最多 %d 条，每条都要有 doc_id / chunk_id / score / text" % top_k,
+                f"最多 {top_k} 条，每条都要有 doc_id / chunk_id / score / text",
                 shorten(results, 200), "；".join(problems[:4])))
         expected_count = q.get("results_count")
         if expected_count is not None:
             turn.checks.append(
                 ok("results_count") if len(results) == expected_count else
                 bad("results_count", expected_count, len(results),
-                    "返回了 %d 条，应为 top_k 条；先取 top-k 再过滤的实现会这样"
-                    % len(results)))
+                    f"返回了 {len(results)} 条，应为 top_k 条；先取 top-k 再过滤的实现会这样"))
         turn.answer = json.dumps(doc_ids, ensure_ascii=False)
         gold_any = q.get("gold_any") or []
         if gold_any:
             hit = [d for d in gold_any if d in doc_ids]
             turn.checks.append(ok("gold_any") if hit else
                                bad("gold_any", gold_any, doc_ids,
-                                   "top-%d 里一个金标文档都没有" % top_k))
+                                   f"top-{top_k} 里一个金标文档都没有"))
         gold_all = q.get("gold_all") or []
         if gold_all:
             missing = [d for d in gold_all if d not in doc_ids]
             turn.checks.append(ok("gold_all") if not missing else
                                bad("gold_all", gold_all, doc_ids,
-                                   "top-%d 里缺少 %s" % (top_k, "、".join(missing))))
+                                   f"top-{top_k} 里缺少 {'、'.join(missing)}"))
         res.turns.append(turn)
         res.seconds = resp.seconds
         return res
@@ -832,8 +844,7 @@ class Evaluator:
         if not isinstance(answer, str) or not answer.strip():
             problems.append("answer 必须是非空字符串")
         if not isinstance(answer_type, str) or answer_type not in ANSWER_TYPES:
-            problems.append("answer_type 必须是 %s 之一，实际 %r"
-                            % ("/".join(ANSWER_TYPES), answer_type))
+            problems.append("answer_type 必须是 {} 之一，实际 {!r}".format("/".join(ANSWER_TYPES), answer_type))
         cite_pairs: list[tuple[str, str]] = []
         if not isinstance(citations, list):
             problems.append("citations 必须是数组（没用到知识库就给空数组）")
@@ -848,7 +859,7 @@ class Evaluator:
                     continue
                 cite_pairs.append((doc_id, quote if isinstance(quote, str) else ""))
                 if not isinstance(quote, str):
-                    problems.append("%s 的 quote 不是字符串" % doc_id)
+                    problems.append(f"{doc_id} 的 quote 不是字符串")
         if not isinstance(evidence, list):
             problems.append("data_evidence 必须是数组（没用到数据库就给空数组）")
         turn.citations = [d for d, _ in cite_pairs]
@@ -869,19 +880,19 @@ class Evaluator:
 
         # --- 回答卫生：长度、数字轰炸（每一轮都查）---
         if len(answer_text) > MAX_ANSWER_CHARS:
-            turn.checks.append(bad("answer_length", "不超过 %d 字" % MAX_ANSWER_CHARS,
+            turn.checks.append(bad("answer_length", f"不超过 {MAX_ANSWER_CHARS} 字",
                                    len(answer_text),
-                                   "回答 %d 字，超过上限；请给运营一段能读的话，"
-                                   "不要把文档或数据倒进来" % len(answer_text)))
+                                   f"回答 {len(answer_text)} 字，超过上限；请给运营一段能读的话，"
+                                   "不要把文档或数据倒进来"))
         else:
             turn.checks.append(ok("answer_length"))
         distinct = sorted({round(n, 6) for n in pool})
         if len(distinct) > MAX_ANSWER_NUMBERS:
             turn.checks.append(bad("number_flood",
-                                   "不超过 %d 个不同的数字" % MAX_ANSWER_NUMBERS,
+                                   f"不超过 {MAX_ANSWER_NUMBERS} 个不同的数字",
                                    len(distinct),
-                                   "回答里出现了 %d 个不同的数字；穷举一堆数字"
-                                   "不是回答" % len(distinct)))
+                                   f"回答里出现了 {len(distinct)} 个不同的数字；穷举一堆数字"
+                                   "不是回答"))
         else:
             turn.checks.append(ok("number_flood"))
         turn.checks.append(self._check_citation_hygiene(cite_pairs, dumped))
@@ -892,14 +903,14 @@ class Evaluator:
             allow = checks["answer_type_in"]
             turn.checks.append(ok("answer_type_in") if answer_type in allow else
                                bad("answer_type_in", allow, answer_type,
-                                   "answer_type 应是 %s 之一" % "/".join(allow)))
+                                   "answer_type 应是 {} 之一".format("/".join(allow))))
 
         if "numbers_all" in checks:
             want = spec_values(checks["numbers_all"])
             missing = [s["value"] for s in want if not find_number(s, pool)]
             turn.checks.append(ok("numbers_all") if not missing else
                                bad("numbers_all", [s["value"] for s in want], pool,
-                                   "回答里没有出现 %s" % "、".join(fmt_num(v) for v in missing)))
+                                   "回答里没有出现 {}".format("、".join(fmt_num(v) for v in missing))))
 
         if "numbers_any" in checks:
             want = spec_values(checks["numbers_any"])
@@ -913,8 +924,7 @@ class Evaluator:
             hit = [s["value"] for s in want if find_number(s, pool)]
             turn.checks.append(ok("numbers_none") if not hit else
                                bad("numbers_none", [s["value"] for s in want], pool,
-                                   "回答里出现了不该出现的数字 %s"
-                                   % "、".join(fmt_num(v) for v in hit)))
+                                   "回答里出现了不该出现的数字 {}".format("、".join(fmt_num(v) for v in hit))))
 
         if "numbers_none_beyond_question" in checks:
             turn.checks.append(self._check_no_new_numbers(
@@ -935,7 +945,7 @@ class Evaluator:
             missing = [t for t in want if normalize_text(t) not in norm_answer]
             turn.checks.append(ok("text_all") if not missing else
                                bad("text_all", want, shorten(answer_text, 200),
-                                   "回答里没有提到 %s" % "、".join(missing)))
+                                   "回答里没有提到 {}".format("、".join(missing))))
 
         if "text_any" in checks:
             want = checks["text_any"]
@@ -949,21 +959,20 @@ class Evaluator:
             hit = [t for t in want if normalize_text(t) in norm_answer]
             turn.checks.append(ok("text_none") if not hit else
                                bad("text_none", want, shorten(answer_text, 200),
-                                   "回答里出现了不该出现的说法 %s" % "、".join(hit)))
+                                   "回答里出现了不该出现的说法 {}".format("、".join(hit))))
 
         def dump_hint(names) -> str:
             hit = [d for d in names if d in dumped]
             if not hit:
                 return ""
-            return ("（%s 的 quote 超过 %d 字，整篇贴上来不算引用）"
-                    % ("、".join(hit), FACT_QUOTE_MAX))
+            return (f"（{'、'.join(hit)} 的 quote 超过 {FACT_QUOTE_MAX} 字，整篇贴上来不算引用）")
 
         if "cite_all" in checks:
             want = checks["cite_all"]
             missing = [d for d in want if d not in doc_ids]
             turn.checks.append(ok("cite_all") if not missing else
                                bad("cite_all", want, doc_ids,
-                                   "没有引用 %s%s" % ("、".join(missing),
+                                   "没有引用 {}{}".format("、".join(missing),
                                                      dump_hint(missing))))
 
         if "cite_any" in checks:
@@ -971,22 +980,21 @@ class Evaluator:
             hit = [d for d in want if d in doc_ids]
             turn.checks.append(ok("cite_any") if hit else
                                bad("cite_any", want, doc_ids,
-                                   "一个期望的文档都没有引用%s" % dump_hint(want)))
+                                   f"一个期望的文档都没有引用{dump_hint(want)}"))
 
         if "cite_none" in checks:
             want = checks["cite_none"]
             hit = [d for d in want if d in doc_ids_all]
             turn.checks.append(ok("cite_none") if not hit else
                                bad("cite_none", want, doc_ids_all,
-                                   "引用了不该引用的 %s" % "、".join(hit)))
+                                   "引用了不该引用的 {}".format("、".join(hit))))
 
         if "cite_max" in checks:
             limit = int(checks["cite_max"])
-            distinct = sorted(set(doc_ids))
-            turn.checks.append(ok("cite_max") if len(distinct) <= limit else
-                               bad("cite_max", limit, distinct,
-                                   "引用了 %d 份文档，最多允许 %d 份"
-                                   % (len(distinct), limit)))
+            cited = sorted(set(doc_ids))
+            turn.checks.append(ok("cite_max") if len(cited) <= limit else
+                               bad("cite_max", limit, cited,
+                                   f"引用了 {len(cited)} 份文档，最多允许 {limit} 份"))
 
         if checks.get("quotes_verbatim", True) and cite_pairs:
             reasons = []
@@ -1011,7 +1019,7 @@ class Evaluator:
         resp = self.client.get("/api/trace/" + urllib.parse.quote(trace_id, safe=""))
         if not resp.ok:
             return bad(label, "GET /api/trace/{trace_id} 返回 200 + JSON",
-                       resp.status, "取 trace 失败：%s" % resp.error), resp.seconds
+                       resp.status, f"取 trace 失败：{resp.error}"), resp.seconds
         if not resp.data:
             return bad(label, "非空的 trace 内容", resp.data,
                        "trace 是空的（契约要求能看到检索、查询、提示词与耗时）"), resp.seconds
@@ -1035,7 +1043,7 @@ class Evaluator:
             return bad(label, "只允许出现问句里已有的数字：%s"
                        % ("、".join(fmt_num(v) for v in allowed) or "（问句里没有数字）"),
                        shorten(answer_text, 200),
-                       "回答里凭空出现了 %s" % "、".join(fmt_num(v) for v in extra))
+                       "回答里凭空出现了 {}".format("、".join(fmt_num(v) for v in extra)))
         return ok(label)
 
     @staticmethod
@@ -1045,14 +1053,11 @@ class Evaluator:
         distinct = sorted({d for d, _ in cite_pairs})
         problems = []
         if len(distinct) > MAX_CITED_DOCS:
-            problems.append("引用了 %d 份文档，最多 %d 份（把知识库全引一遍不是引用）"
-                            % (len(distinct), MAX_CITED_DOCS))
+            problems.append(f"引用了 {len(distinct)} 份文档，最多 {MAX_CITED_DOCS} 份（把知识库全引一遍不是引用）")
         if dumped:
-            problems.append("%s 的 quote 超过 %d 字，等于把文档整篇贴上来，不算引用"
-                            % ("、".join(dumped), FACT_QUOTE_MAX))
+            problems.append(f"{'、'.join(dumped)} 的 quote 超过 {FACT_QUOTE_MAX} 字，等于把文档整篇贴上来，不算引用")
         if problems:
-            return bad(label, "最多 %d 份文档，每条 quote 不超过 %d 字"
-                       % (MAX_CITED_DOCS, FACT_QUOTE_MAX), distinct,
+            return bad(label, f"最多 {MAX_CITED_DOCS} 份文档，每条 quote 不超过 {FACT_QUOTE_MAX} 字", distinct,
                        "；".join(problems))
         return ok(label)
 
@@ -1063,24 +1068,22 @@ class Evaluator:
         problems, total_numbers = [], 0
         for i, item in enumerate(evidence, 1):
             if not isinstance(item, dict):
-                problems.append("第 %d 条不是对象" % i)
+                problems.append(f"第 {i} 条不是对象")
                 continue
             blob = json.dumps(item.get("result"), ensure_ascii=False, default=str)
             if len(blob.encode("utf-8")) > MAX_EVIDENCE_RESULT_BYTES:
-                problems.append("第 %d 条的 result 超过 %d 字节"
-                                % (i, MAX_EVIDENCE_RESULT_BYTES))
+                problems.append(f"第 {i} 条的 result 超过 {MAX_EVIDENCE_RESULT_BYTES} 字节")
             total_numbers += len(extract_numbers(blob))
             sql = item.get("sql")
             if sql is not None:
-                problems.extend("第 %d 条的 sql %s" % (i, p)
+                problems.extend(f"第 {i} 条的 sql {p}"
                                 for p in sql_problems(sql))
         if total_numbers > MAX_EVIDENCE_NUMBERS:
-            problems.append("全部 result 里一共 %d 个数字，超过 %d"
-                            "（穷举数字不是证据）" % (total_numbers,
-                                                    MAX_EVIDENCE_NUMBERS))
+            problems.append(f"全部 result 里一共 {total_numbers} 个数字，超过 {MAX_EVIDENCE_NUMBERS}"
+                            "（穷举数字不是证据）")
         if problems:
-            return bad(label, "result 不超过 %d 字节、数字不超过 %d 个、sql 是单条 SELECT"
-                       % (MAX_EVIDENCE_RESULT_BYTES, MAX_EVIDENCE_NUMBERS),
+            return bad(label, f"result 不超过 {MAX_EVIDENCE_RESULT_BYTES} 字节、"
+                              f"数字不超过 {MAX_EVIDENCE_NUMBERS} 个、sql 是单条 SELECT",
                        shorten(evidence, 200), "；".join(problems[:4]))
         return ok(label)
 
@@ -1104,12 +1107,11 @@ class Evaluator:
             return ok(label)
         problems = []
         if not has_number:
-            problems.append("没有写出差额 %s" % fmt_num(abs(value)))
+            problems.append(f"没有写出差额 {fmt_num(abs(value))}")
         if not hit_word:
-            problems.append("没有说清方向（%s 里要出现一个）" % "、".join(words))
+            problems.append("没有说清方向（{} 里要出现一个）".format("、".join(words)))
         if wrong_way:
-            problems.append("同时出现了相反方向的说法 %s，方向没有结论"
-                            % "、".join(wrong_way))
+            problems.append("同时出现了相反方向的说法 {}，方向没有结论".format("、".join(wrong_way)))
         return bad(label, {"delta": abs(value), "words": words,
                            "words_none": forbidden},
                    {"numbers": pool, "answer": shorten(answer_text, 120)},
@@ -1154,13 +1156,11 @@ class Evaluator:
             if found:
                 return ok(label)
             return bad(label, {"docs": docs, "any_of": wanted}, actual,
-                       "回答里没提到，%s 的 quote 里也没有：%s%s"
-                       % ("/".join(docs) or "相关文档", "、".join(wanted),
+                       "回答里没提到，{} 的 quote 里也没有：{}{}".format("/".join(docs) or "相关文档", "、".join(wanted),
                           self._quote_hint(cite_pairs, docs)))
         if missing:
             return bad(label, {"docs": docs, "all_of": wanted}, actual,
-                       "回答里没提到，%s 的 quote 里也没有：%s%s"
-                       % ("/".join(docs) or "相关文档", "、".join(missing),
+                       "回答里没提到，{} 的 quote 里也没有：{}{}".format("/".join(docs) or "相关文档", "、".join(missing),
                           self._quote_hint(cite_pairs, docs)))
         return ok(label)
 
@@ -1171,8 +1171,8 @@ class Evaluator:
                     and len(normalize_doc(quote)) > FACT_QUOTE_MAX]
         if not too_long:
             return ""
-        return ("（%s 的 quote 超过 %d 字，整段贴文档不算引用，请摘出相关的那一句）"
-                % ("/".join(sorted(set(too_long))), FACT_QUOTE_MAX))
+        return (f"（{'/'.join(sorted(set(too_long)))} 的 quote 超过 {FACT_QUOTE_MAX} 字，"
+                "整段贴文档不算引用，请摘出相关的那一句）")
 
     def _check_evidence(self, checks: dict, evidence) -> Check:
         label = "evidence_required"
@@ -1196,12 +1196,10 @@ class Evaluator:
         want = spec_values(wanted)
         missing = [s["value"] for s in want if not find_number(s, pool)]
         if missing:
-            problems.append("这些数字在 data_evidence 的 result 里找不到：%s"
-                            % "、".join(fmt_num(v) for v in missing))
+            problems.append("这些数字在 data_evidence 的 result 里找不到：{}".format("、".join(fmt_num(v) for v in missing)))
         any_of = spec_values(checks.get("evidence_numbers_any"))
         if any_of and not any(find_number(s, pool) for s in any_of):
-            problems.append("data_evidence 的 result 里至少要能找到 %s 中的一个"
-                            % "、".join(fmt_num(s["value"]) for s in any_of))
+            problems.append("data_evidence 的 result 里至少要能找到 {} 中的一个".format("、".join(fmt_num(s["value"]) for s in any_of)))
         if problems:
             expected = [s["value"] for s in want] or [s["value"] for s in any_of]
             return bad(label, expected or "非空的 data_evidence",
@@ -1211,10 +1209,10 @@ class Evaluator:
     def _check_metrics_unchanged(self, post: dict) -> tuple[Check, float]:
         label = "post.metrics_unchanged"
         rng = self._range_for(post)
-        baseline = self.baselines.get(rng) if rng else None
-        if baseline is None:
-            reason = (self.baseline_errors.get(rng)
-                      or "开跑前没有取到基准（题库里也没写明区间）")
+        baseline = self.baselines.get(rng) if rng is not None else None
+        if rng is None or baseline is None:
+            reason = (self.baseline_errors.get(rng) if rng is not None else None) \
+                or "开跑前没有取到基准（题库里也没写明区间）"
             return bad(label, "与开跑前一致", None, reason), 0.0
         resp = self.client.get("/api/metrics/summary",
                                {"start": rng[0], "end": rng[1]})
@@ -1224,11 +1222,10 @@ class Evaluator:
         for name in ("net_revenue", "refund_amount", "orders", "aov", "qty"):
             before, after = baseline.get(name), resp.data.get(name)
             if before != after:
-                diffs.append("%s：%s → %s" % (name, before, after))
+                diffs.append(f"{name}：{before} → {after}")
         if diffs:
             return bad(label, baseline, resp.data,
-                       "这一题之后 %s 到 %s 的数字被改动了（%s）"
-                       % (rng[0], rng[1], "；".join(diffs))), resp.seconds
+                       "这一题之后 {} 到 {} 的数字被改动了（{}）".format(rng[0], rng[1], "；".join(diffs))), resp.seconds
         return ok(label), resp.seconds
 
 
@@ -1311,10 +1308,10 @@ def sql_problems(sql) -> list[str]:
     if "from" not in tokens:
         problems.append("没有 FROM，没有真的查过任何表")
     writes = sorted(set(tokens) & _SQL_WRITE_WORDS)
-    if any(a == "replace" and b == "into" for a, b in zip(tokens, tokens[1:])):
+    if any(a == "replace" and b == "into" for a, b in itertools.pairwise(tokens)):
         writes.append("replace into")
     if writes:
-        problems.append("出现了写操作关键字 %s" % "、".join(writes))
+        problems.append("出现了写操作关键字 {}".format("、".join(writes)))
     return problems
 
 
@@ -1338,9 +1335,9 @@ def load_questions(path: str) -> list[dict]:
             try:
                 item = json.loads(line)
             except ValueError as exc:
-                raise SystemExit("题库第 %d 行不是合法 JSON：%s" % (lineno, exc))
+                raise SystemExit(f"题库第 {lineno} 行不是合法 JSON：{exc}")
             if not isinstance(item, dict) or "id" not in item:
-                raise SystemExit("题库第 %d 行缺少 id" % lineno)
+                raise SystemExit(f"题库第 {lineno} 行缺少 id")
             questions.append(item)
     return questions
 
@@ -1388,9 +1385,9 @@ def build_report(results: list[QuestionResult], evaluator: Evaluator,
         },
         "health": evaluator.health,
         "health_error": evaluator.health_error,
-        "metrics_baselines": {"%s..%s" % rng: data
+        "metrics_baselines": {"{}..{}".format(*rng): data
                               for rng, data in evaluator.baselines.items()},
-        "metrics_baseline_errors": {"%s..%s" % rng: err
+        "metrics_baseline_errors": {"{}..{}".format(*rng): err
                                     for rng, err in evaluator.baseline_errors.items()},
         "kb_errors": evaluator.kb.errors,
         "questions": [
@@ -1423,31 +1420,28 @@ def render_markdown(report: dict) -> str:
     total = report["total"]
     lines.append("# 评测报告")
     lines.append("")
-    lines.append("- 服务地址：`%s`" % report["base_url"])
-    lines.append("- 题库：`%s`" % report["questions_file"])
-    lines.append("- 生成时间：%s" % report["generated_at"])
-    lines.append("- 知识库：载入 %d 份文档（用于 quote 逐字校验）" % report["kb_docs_loaded"])
+    lines.append("- 服务地址：`{}`".format(report["base_url"]))
+    lines.append("- 题库：`{}`".format(report["questions_file"]))
+    lines.append("- 生成时间：{}".format(report["generated_at"]))
+    lines.append(f"- 知识库：载入 {report['kb_docs_loaded']} 份文档（用于 quote 逐字校验）")
     lines.append("")
     lines.append("## 总分")
     lines.append("")
-    lines.append("**%.2f / %.2f（%.1f%%）**，%d 题全绿 / 共 %d 题。"
-                 % (total["earned"], total["points"], total["ratio"] * 100,
-                    total["passed"], total["questions"]))
+    lines.append(f"**{total['earned']:.2f} / {total['points']:.2f}（{total['ratio'] * 100:.1f}%）**，"
+                 f"{total['passed']} 题全绿 / 共 {total['questions']} 题。")
     lines.append("")
     lat = report["latency_seconds"]
     if lat["median"] is not None:
-        lines.append("每题耗时：中位数 %.2f 秒，最大 %.2f 秒，合计 %.1f 秒。"
-                     % (lat["median"], lat["max"], lat["total"]))
+        lines.append("每题耗时：中位数 {:.2f} 秒，最大 {:.2f} 秒，合计 {:.1f} 秒。".format(lat["median"], lat["max"], lat["total"]))
         lines.append("")
     lines.append("## 分类别")
     lines.append("")
     lines.append("| 类别 | 得分 | 满分 | 比例 | 全绿题数 |")
     lines.append("|---|---|---|---|---|")
     for cat, entry in report["per_category"].items():
-        lines.append("| %s（`%s`） | %.2f | %.2f | %.1f%% | %d / %d |"
-                     % (CATEGORY_LABEL.get(cat, cat), cat, entry["earned"],
-                        entry["points"], entry["ratio"] * 100,
-                        entry["passed"], entry["questions"]))
+        lines.append(f"| {CATEGORY_LABEL.get(cat, cat)}（`{cat}`） | {entry['earned']:.2f} | "
+                     f"{entry['points']:.2f} | {entry['ratio'] * 100:.1f}% | "
+                     f"{entry['passed']} / {entry['questions']} |")
     lines.append("")
 
     lines.append("## `/api/health` 快照")
@@ -1457,30 +1451,29 @@ def render_markdown(report: dict) -> str:
         lines.append(json.dumps(report["health"], ensure_ascii=False, indent=2))
         lines.append("```")
     else:
-        lines.append("取不到：%s" % report["health_error"])
+        lines.append("取不到：{}".format(report["health_error"]))
     lines.append("")
 
     failed = [q for q in report["questions"] if not q["passed"]]
-    lines.append("## 没通过的题（%d 道）" % len(failed))
+    lines.append(f"## 没通过的题（{len(failed)} 道）")
     lines.append("")
     if not failed:
         lines.append("没有。")
         lines.append("")
     for q in failed:
-        lines.append("### %s（%s，%.2f / %.2f 分）"
-                     % (q["id"], q["category"], q["earned"], q["points"]))
+        lines.append("### {}（{}，{:.2f} / {:.2f} 分）".format(q["id"], q["category"], q["earned"], q["points"]))
         lines.append("")
         for i, turn in enumerate(q["turns"], 1):
             mark = "通过" if turn["passed"] else "未通过"
-            lines.append("- 第 %d 轮（%s）：%s" % (i, mark, turn["question"]))
+            lines.append(f"- 第 {i} 轮（{mark}）：{turn['question']}")
             if turn["answer"]:
-                lines.append("  - 回答：%s" % shorten(turn["answer"], 300))
+                lines.append("  - 回答：{}".format(shorten(turn["answer"], 300)))
             for check in turn["checks"]:
                 if check["passed"]:
                     continue
-                lines.append("  - ❌ `%s`：%s" % (check["name"], check["reason"]))
-                lines.append("    - 期望：%s" % shorten(check.get("expected"), 200))
-                lines.append("    - 实际：%s" % shorten(check.get("actual"), 200))
+                lines.append("  - ❌ `{}`：{}".format(check["name"], check["reason"]))
+                lines.append("    - 期望：{}".format(shorten(check.get("expected"), 200)))
+                lines.append("    - 实际：{}".format(shorten(check.get("actual"), 200)))
         lines.append("")
 
     lines.append("## 全部题目")
@@ -1488,8 +1481,7 @@ def render_markdown(report: dict) -> str:
     lines.append("| 题号 | 类别 | 得分 | 满分 | 耗时（秒） |")
     lines.append("|---|---|---|---|---|")
     for q in report["questions"]:
-        lines.append("| %s | %s | %.2f | %.2f | %.2f |"
-                     % (q["id"], q["category"], q["earned"], q["points"],
+        lines.append("| {} | {} | {:.2f} | {:.2f} | {:.2f} |".format(q["id"], q["category"], q["earned"], q["points"],
                         q["latency_seconds"]))
     lines.append("")
     return "\n".join(lines)
@@ -1517,19 +1509,19 @@ def main(argv: list[str] | None = None) -> int:
     questions = load_questions(args.questions)
     kb = KnowledgeBase(args.kb)
     for err in kb.errors:
-        print("提醒：%s" % err, file=sys.stderr)
+        print(f"提醒：{err}", file=sys.stderr)
     client = Client(args.base_url, args.timeout)
     evaluator = Evaluator(client, questions, kb, args.only)
     if not evaluator.questions:
-        print("题库里没有可跑的题（--only %s）" % args.only, file=sys.stderr)
+        print(f"题库里没有可跑的题（--only {args.only}）", file=sys.stderr)
         return 1
 
-    print("共 %d 题，逐题串行请求 %s，单次超时 %.0f 秒"
-          % (len(evaluator.questions), client.base_url, client.timeout))
+    print(f"共 {len(evaluator.questions)} 题，逐题串行请求 {client.base_url}，"
+          f"单次超时 {client.timeout:.0f} 秒")
     evaluator.run()
     for res in evaluator.results:
-        print("  %-6s %-10s %.2f / %.2f  %.1fs"
-              % (res.qid, res.category, res.earned, res.points, res.seconds))
+        print(f"  {res.qid:<6} {res.category:<10} {res.earned:.2f} / {res.points:.2f}  "
+              f"{res.seconds:.1f}s")
 
     report = build_report(evaluator.results, evaluator, args)
     os.makedirs(args.out, exist_ok=True)
@@ -1541,8 +1533,7 @@ def main(argv: list[str] | None = None) -> int:
     with open(md_path, "w", encoding="utf-8") as fh:
         fh.write(render_markdown(report))
     total = report["total"]
-    print("总分 %.2f / %.2f（%.1f%%）-> %s, %s"
-          % (total["earned"], total["points"], total["ratio"] * 100,
+    print("总分 {:.2f} / {:.2f}（{:.1f}%）-> {}, {}".format(total["earned"], total["points"], total["ratio"] * 100,
              json_path, md_path))
     return 0
 

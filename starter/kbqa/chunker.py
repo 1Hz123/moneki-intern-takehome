@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Iterator, Optional
 
 from .loader import Document
 
@@ -131,13 +131,13 @@ def chunk_document(document: Document) -> list[Chunk]:
         parts = [document.title] + heading_path
         return " > ".join(part for part in parts if part)
 
-    def emit(source_text: str, kind: str, table_header: Optional[list[str]] = None) -> None:
+    def emit(source_text: str, kind: str, table_header: list[str] | None = None) -> None:
         counter[0] += 1
         head = prefix()
         chunks.append(
             Chunk(
                 doc_id=document.doc_id,
-                chunk_id="%s#%d" % (document.doc_id, counter[0]),
+                chunk_id=f"{document.doc_id}#{counter[0]}",
                 text=(head + "\n" + source_text) if head else source_text,
                 source_text=source_text,
                 heading=head,
@@ -157,6 +157,8 @@ def chunk_document(document: Document) -> list[Chunk]:
         if kind == "heading":
             flush()
             match = _HEADING.match(lines[0])
+            if match is None:      # `_blocks` 已经按 `_HEADING` 判过 kind，这里只是收窄类型
+                continue
             level = len(match.group(1))
             title = match.group(2)
             heading_path[:] = heading_path[: level - 1]

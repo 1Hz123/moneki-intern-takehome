@@ -6,28 +6,26 @@ import re
 from calendar import monthrange
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Optional
 
 _CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6,
               "七": 7, "八": 8, "九": 9, "十": 10}
 
 _NUM = r"\d{1,2}|[一二三四五六七八九十]{1,3}"
-_MONTH = re.compile(r"(%s)\s*月(?:份)?" % _NUM)
+_MONTH = re.compile(rf"({_NUM})\s*月(?:份)?")
 _YEAR = re.compile(r"(20\d{2})\s*年")
 _FULL_DATE = re.compile(r"(20\d{2})[-/年]\s*(\d{1,2})[-/月]\s*(\d{1,2})\s*[日号]?")
-_DAY = re.compile(r"(%s)\s*[日号]" % _NUM)
-_WEEK = re.compile(r"第\s*(%s)\s*周" % _NUM)
+_DAY = re.compile(rf"({_NUM})\s*[日号]")
+_WEEK = re.compile(rf"第\s*({_NUM})\s*周")
 _RANGE = r"(?:到|至|~|～|-|—|–)"
 
 #: 成段的说法。先匹配这些，匹配到的片段从文本里抠掉，避免被当成两个孤立日期。
 _DATE_RANGE = re.compile(
-    r"(?:(20\d{2})\s*年)?\s*(%s)\s*月\s*(%s)\s*[日号]?\s*%s\s*(?:(?:20\d{2})\s*年)?\s*(?:(%s)\s*月)?\s*(%s)\s*[日号]"
-    % (_NUM, _NUM, _RANGE, _NUM, _NUM)
+    rf"(?:(20\d{{2}})\s*年)?\s*({_NUM})\s*月\s*({_NUM})\s*[日号]?\s*{_RANGE}\s*(?:(?:20\d{{2}})\s*年)?\s*(?:({_NUM})\s*月)?\s*({_NUM})\s*[日号]"
 )
 _MONTH_RANGE = re.compile(
-    r"(?:(20\d{2})\s*年)?\s*(%s)\s*月(?:份)?\s*%s\s*(?:(?:20\d{2})\s*年)?\s*(%s)\s*月(?:份)?" % (_NUM, _RANGE, _NUM)
+    rf"(?:(20\d{{2}})\s*年)?\s*({_NUM})\s*月(?:份)?\s*{_RANGE}\s*(?:(?:20\d{{2}})\s*年)?\s*({_NUM})\s*月(?:份)?"
 )
-_DAY_RANGE = re.compile(r"(%s)\s*[日号]\s*%s\s*(%s)\s*[日号]" % (_NUM, _RANGE, _NUM))
+_DAY_RANGE = re.compile(rf"({_NUM})\s*[日号]\s*{_RANGE}\s*({_NUM})\s*[日号]")
 
 RELATIVE_WHOLE = ("最近", "近期", "这段时间", "整体", "总体", "目前为止", "至今", "累计", "全部时间")
 #: 指向未来的说法：数据区间之外，只能如实说没有数据。
@@ -37,7 +35,7 @@ RELATIVE_FUTURE = {
 }
 
 
-def cn_number(text: str) -> Optional[int]:
+def cn_number(text: str) -> int | None:
     text = (text or "").strip()
     if text.isdigit():
         return int(text)
@@ -63,8 +61,8 @@ def month_window(year: int, month: int) -> tuple[str, str]:
 @dataclass
 class TimeSpec:
     windows: list[tuple[str, str]] = field(default_factory=list)
-    as_of: Optional[date] = None
-    year: Optional[int] = None
+    as_of: date | None = None
+    year: int | None = None
     explicit: bool = False
     whole_period: bool = False
     first_month: bool = False
@@ -74,11 +72,11 @@ class TimeSpec:
     labels: list[str] = field(default_factory=list)
 
     @property
-    def window(self) -> Optional[tuple[str, str]]:
+    def window(self) -> tuple[str, str] | None:
         return self.windows[0] if self.windows else None
 
     @property
-    def compare(self) -> Optional[tuple[str, str]]:
+    def compare(self) -> tuple[str, str] | None:
         return self.windows[1] if len(self.windows) > 1 else None
 
 
@@ -236,16 +234,16 @@ def _month_and_day_windows(
 ) -> list[tuple[str, str]]:
     """处理“6 月”“6 月 18 日”“六月第二周”“618”这类零散写法。"""
     windows: list[tuple[str, str]] = []
-    months = [
-        (match.start(), cn_number(match.group(1)))
-        for match in _MONTH.finditer(cleaned)
-        if cn_number(match.group(1)) and 1 <= (cn_number(match.group(1)) or 0) <= 12
-    ]
+    months: list[tuple[int, int]] = []
+    for match in _MONTH.finditer(cleaned):
+        number = cn_number(match.group(1))
+        if number is not None and 1 <= number <= 12:
+            months.append((match.start(), number))
     if not months:
         if "618" in cleaned:
-            day = date(year, 6, 18)
+            point = date(year, 6, 18)
             spec.labels.append("618")
-            return [(day.isoformat(), day.isoformat())]
+            return [(point.isoformat(), point.isoformat())]
         for match in _DAY.finditer(cleaned):
             # “8 号那天”这种只说日、不说月的写法，留给追问继承月份。
             _ = match
@@ -260,18 +258,21 @@ def _month_and_day_windows(
             start = _clamp_day(year, month, (number - 1) * 7 + 1)
             end = _clamp_day(year, month, number * 7)
             windows.append((start.isoformat(), end.isoformat()))
-            spec.labels.append("%d月第%d周" % (month, number))
+            spec.labels.append(f"{month}月第{number}周")
             continue
-        days = [cn_number(match.group(1)) for match in _DAY.finditer(segment)]
-        days = [day for day in days if day and 1 <= day <= 31]
+        days: list[int] = []
+        for match in _DAY.finditer(segment):
+            day = cn_number(match.group(1))
+            if day is not None and 1 <= day <= 31:
+                days.append(day)
         if not days:
             windows.append(month_window(year, month))
-            spec.labels.append("%d月" % month)
+            spec.labels.append(f"{month}月")
             continue
         for day in days:
             point = _clamp_day(year, month, day)
             windows.append((point.isoformat(), point.isoformat()))
-            spec.labels.append("%d月%d日" % (month, day))
+            spec.labels.append(f"{month}月{day}日")
     return windows
 
 

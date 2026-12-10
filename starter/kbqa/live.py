@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from .answerer import Answerer
-from .schemas import Answer
 from .llm import LLMClient, LLMError
 from .planner import Plan
+from .schemas import Answer
 from .toolspec import TOOLS
 
 MAX_TOOL_ROUNDS = 4
@@ -77,8 +78,8 @@ class LiveEngine:
                 try:
                     params = json.loads(raw)
                     if not isinstance(params, dict):
-                        raise ValueError("arguments 不是 JSON 对象")
-                except ValueError as exc:
+                        raise TypeError("arguments 不是 JSON 对象")
+                except (ValueError, TypeError) as exc:
                     round_bad += 1
                     trace.step("tool_arguments_invalid", {"tool": name, "raw": raw[:200]})
                     messages.append(
@@ -86,7 +87,7 @@ class LiveEngine:
                             "role": "tool",
                             "tool_call_id": call.get("id"),
                             "content": json.dumps(
-                                {"error": "参数不是合法 JSON：%s，请重新给出完整的 JSON 参数" % exc},
+                                {"error": f"参数不是合法 JSON：{exc}，请重新给出完整的 JSON 参数"},
                                 ensure_ascii=False,
                             ),
                         }
@@ -111,9 +112,9 @@ class LiveEngine:
                 if bad_args > MAX_BAD_ARGS - 1:
                     raise LLMError(
                         "bad_tool_args",
-                        "模型连续 %d 轮给出无法解析的工具参数" % bad_args,
+                        f"模型连续 {bad_args} 轮给出无法解析的工具参数",
                     )
-        raise LLMError("tool_loop", "工具调用超过 %d 轮仍未给出回答" % MAX_TOOL_ROUNDS)
+        raise LLMError("tool_loop", f"工具调用超过 {MAX_TOOL_ROUNDS} 轮仍未给出回答")
 
     # -- 组装 -------------------------------------------------------------------
 
@@ -127,7 +128,7 @@ class LiveEngine:
             messages.append({"role": "assistant", "content": turn.get("answer", "")})
         question = plan.question
         if plan.standalone and plan.standalone != plan.question:
-            question += "\n（这是一句追问，完整问题是：%s）" % plan.standalone
+            question += f"\n（这是一句追问，完整问题是：{plan.standalone}）"
         messages.append({"role": "user", "content": question})
         return messages
 
@@ -146,8 +147,7 @@ class LiveEngine:
             trace.step("number_check_failed", {"unmatched": bad[:5]})
             fallback = self.answerer.answer(plan, trace)
             fallback.notes.append(
-                "模型回答里的数字 %s 在工具结果里找不到，已改用按工具结果渲染的模板回答。"
-                % "、".join(str(value) for value in bad[:5])
+                "模型回答里的数字 {} 在工具结果里找不到，已改用按工具结果渲染的模板回答。".format("、".join(str(value) for value in bad[:5]))
             )
             return fallback
         if not text:

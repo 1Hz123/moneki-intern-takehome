@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
 
 from .loader import Document
 from .tokenizer import normalise
 
 _SPLIT = re.compile(r"[、,，/;；]|\s{2,}")
-_STORE_CODE = re.compile(r"^S\d{2}$", re.I)
+_STORE_CODE = re.compile(r"^S\d{2}$", re.IGNORECASE)
 _TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
 _TABLE_SEP = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
 
@@ -28,7 +28,7 @@ class AliasTable:
     store_code_of: dict[str, str] = field(default_factory=dict)
     """数据库写法 -> 门店编号（别名表里给了编号列时才有）。"""
     source_doc: str = ""
-    _distinctive: Optional[dict[str, str]] = field(default=None, repr=False, compare=False)
+    _distinctive: dict[str, str] | None = field(default=None, repr=False, compare=False)
 
     def to_json(self) -> dict:
         return {
@@ -39,7 +39,7 @@ class AliasTable:
         }
 
     @classmethod
-    def from_json(cls, payload: dict) -> "AliasTable":
+    def from_json(cls, payload: dict) -> AliasTable:
         return cls(
             canonical_of=payload.get("canonical_of") or {},
             aliases_of=payload.get("aliases_of") or {},
@@ -126,7 +126,7 @@ class AliasTable:
             if re.fullmatch(r"[a-z0-9 .\-]+", alias):
                 if len(alias.replace(" ", "")) < 3:
                     continue
-                if not re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(alias), lowered):
+                if not re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", lowered):
                     continue
             elif alias not in lowered:
                 continue
@@ -134,7 +134,7 @@ class AliasTable:
         for token, canonical in self.distinctive_tokens().items():
             if canonical in found:
                 continue
-            if re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(token), lowered):
+            if re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", lowered):
                 found.append(canonical)
         return found
 

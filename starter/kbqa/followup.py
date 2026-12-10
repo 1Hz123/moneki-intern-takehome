@@ -94,14 +94,14 @@ class FollowUps:
                     for day in days
                 )
                 spec.windows = [(points[0].isoformat(), points[-1].isoformat())]
-                spec.labels.append("%d月%s日" % (month.month, "、".join(str(d) for d in days)))
+                spec.labels.append(f"{month.month}月{'、'.join(str(d) for d in days)}日")
                 spec.explicit = True
                 spec.as_of = points[-1]
-                plan.notes.append("“%s”按上一轮的月份补全为 %s。" % (question.strip(), spec.windows[0]))
+                plan.notes.append(f"“{question.strip()}”按上一轮的月份补全为 {spec.windows[0]}。")
         if re.search(r"(这|那|前)?\s*(两个月|两个区间|两段时间|两者|两个月份)", question) and len(recent) >= 2:
             spec.windows = [recent[-2], recent[-1]]
             spec.explicit = True
-            plan.notes.append("“这两个月”指上文提到的 %s 与 %s。" % (recent[-2], recent[-1]))
+            plan.notes.append(f"“这两个月”指上文提到的 {recent[-2]} 与 {recent[-1]}。")
         if re.search(r"(那一周|这一周|那周|同一周)", question) and recent:
             spec.windows = [recent[-1]]
             spec.explicit = True

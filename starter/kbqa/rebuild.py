@@ -14,20 +14,17 @@ from .index import load_index
 def main() -> int:
     settings = load_settings()
     started = time.perf_counter()
-    print("数据目录：%s" % settings.data_dir)
-    print("知识库目录：%s" % settings.kb_dir)
+    print(f"数据目录：{settings.data_dir}")
+    print(f"知识库目录：{settings.kb_dir}")
     report = build_clean_db(settings.source_db, settings.clean_db)
-    print("清洗完成：%s" % json.dumps(report.as_dict(), ensure_ascii=False))
+    print(f"清洗完成：{json.dumps(report.as_dict(), ensure_ascii=False)}")
     # 缓存还有效就不用重算，省几秒。
     index = load_index(settings.kb_dir, settings.index_path)
-    print("索引完成：%d 篇文档，%d 个片段，缓存键 %s" % (
-        len(index.docs_meta), len(index.chunks), index.key[:12]
-    ))
+    print(f"索引完成：{len(index.docs_meta)} 篇文档，{len(index.chunks)} 个片段，"
+          f"缓存键 {index.key[:12]}")
     for warning in index.warnings:
-        print("告警：%s" % warning)
-    print("产物：%s、%s（%.1f 秒）" % (
-        settings.clean_db, settings.index_path, time.perf_counter() - started
-    ))
+        print(f"告警：{warning}")
+    print(f"产物：{settings.clean_db}、{settings.index_path}（{time.perf_counter() - started:.1f} 秒）")
     return 0
 
 

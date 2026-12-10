@@ -7,7 +7,7 @@ import threading
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from .cleaning import open_readonly
 
@@ -88,14 +88,13 @@ class DataTools:
         """营业额、退款、订单数、客单价、销量，口径见 KB-001 §4。"""
         where, params = self._where(start, end, store_id, product_id)
         row = self.conn.execute(
-            """
+            f"""
             SELECT COALESCE(SUM(amount_cents), 0),
                    COALESCE(SUM(CASE WHEN is_refund = 1 THEN -amount_cents ELSE 0 END), 0),
                    COUNT(DISTINCT CASE WHEN is_refund = 0 THEN order_id END),
                    COALESCE(SUM(CASE WHEN is_refund = 1 THEN -qty ELSE qty END), 0)
-            FROM sales_clean WHERE %s
-            """
-            % where,
+            FROM sales_clean WHERE {where}
+            """,
             params,
         ).fetchone()
         net_cents, refund_cents, orders, qty = int(row[0]), int(row[1]), int(row[2]), int(row[3])
@@ -117,13 +116,12 @@ class DataTools:
         """区间内每一天都要有一条记录，没有营业额的日期也要出现。"""
         where, params = self._where(start, end, store_id, product_id)
         rows = self.conn.execute(
-            """
+            f"""
             SELECT date,
                    COALESCE(SUM(amount_cents), 0),
                    COUNT(DISTINCT CASE WHEN is_refund=0 THEN order_id END)
-            FROM sales_clean WHERE %s GROUP BY date
-            """
-            % where,
+            FROM sales_clean WHERE {where} GROUP BY date
+            """,
             params,
         ).fetchall()
         found = {r[0]: (int(r[1]), int(r[2])) for r in rows}
@@ -148,14 +146,13 @@ class DataTools:
         """各支付方式的订单数、金额与占比。"""
         where, params = self._where(start, end, store_id)
         rows = self.conn.execute(
-            """
+            f"""
             SELECT payment,
                    COUNT(DISTINCT CASE WHEN is_refund=0 THEN order_id END),
                    COALESCE(SUM(amount_cents), 0),
                    COALESCE(SUM(CASE WHEN is_refund=0 THEN qty ELSE -qty END), 0)
-            FROM sales_clean WHERE %s GROUP BY payment
-            """
-            % where,
+            FROM sales_clean WHERE {where} GROUP BY payment
+            """,
             params,
         ).fetchall()
         total = self.query_metrics(start, end, store_id)
@@ -182,15 +179,14 @@ class DataTools:
     def top_products(self, start: str, end: str, store_id=None, limit: int = 10) -> dict:
         where, params = self._where(start, end, store_id)
         rows = self.conn.execute(
-            """
+            f"""
             SELECT s.product_id, p.product_name, p.product_category,
                    COALESCE(SUM(s.amount_cents), 0),
                    COUNT(DISTINCT CASE WHEN s.is_refund=0 THEN s.order_id END),
                    COALESCE(SUM(CASE WHEN s.is_refund=0 THEN s.qty ELSE -s.qty END), 0)
             FROM sales_clean s LEFT JOIN products p ON p.product_id = s.product_id
-            WHERE %s GROUP BY s.product_id ORDER BY 4 DESC
-            """
-            % where,
+            WHERE {where} GROUP BY s.product_id ORDER BY 4 DESC
+            """,
             params,
         ).fetchall()
         items = [
@@ -251,7 +247,7 @@ class DataTools:
         items.sort(key=lambda item: item["net_revenue"], reverse=True)
         return {"start": start, "end": end, "categories": items}
 
-    def first_sale_date(self, product_id: str) -> Optional[str]:
+    def first_sale_date(self, product_id: str) -> str | None:
         row = self.conn.execute(
             "SELECT MIN(date) FROM sales_clean WHERE product_id = ? AND is_refund = 0",
             (product_id.strip().upper(),),
@@ -270,12 +266,11 @@ class DataTools:
             clause = " AND store_id = ?"
             params.append(store_id.strip().upper())
         rows = self.conn.execute(
-            """
+            f"""
             SELECT date, amount_cents, qty, store_id FROM sales_clean
-            WHERE product_id = ? AND is_refund = 0 AND qty > 0 AND date >= ? AND date <= ?%s
+            WHERE product_id = ? AND is_refund = 0 AND qty > 0 AND date >= ? AND date <= ?{clause}
             ORDER BY date
-            """
-            % clause,
+            """,
             params,
         ).fetchall()
         prices: dict[str, int] = {}
@@ -283,8 +278,8 @@ class DataTools:
         latest_price = None
         latest_date = None
         for day, cents, qty, store in rows:
-            price = yuan(int(round(int(cents) / int(qty))))
-            key = "%.2f" % price
+            price = yuan(round(int(cents) / int(qty)))
+            key = f"{price:.2f}"
             prices[key] = prices.get(key, 0) + 1
             bucket = by_store.setdefault(store, {})
             bucket[key] = bucket.get(key, 0) + 1

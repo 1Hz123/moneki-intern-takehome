@@ -4,22 +4,22 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Any, Optional
+from typing import Any
 
 from .answerer import Answerer
-from .schemas import Answer
 from .cleaning import build_clean_db
-from .docfacts import DocFacts
 from .config import Settings, load_settings
+from .docfacts import DocFacts
 from .entities import Catalog
 from .index import load_index
 from .live import LiveEngine
 from .llm import LLMClient, LLMError
 from .planner import Planner
 from .retriever import Retriever
+from .schemas import Answer
 from .sessions import SessionStore
-from .toolspec import TOOL_NAMES, TOOLS
 from .tools import DataTools
+from .toolspec import TOOL_NAMES, TOOLS
 from .trace import Trace, TraceStore
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -27,7 +27,7 @@ _INT_PARAMS = {"top_k", "limit"}
 
 
 class Service:
-    def __init__(self, settings: Optional[Settings] = None) -> None:
+    def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or load_settings()
         self.sessions = SessionStore()
         self.traces = TraceStore()
@@ -97,7 +97,7 @@ class Service:
 
     def run_tool(self, name: str, params: dict) -> dict:
         if name not in TOOL_NAMES:
-            return {"error": "没有这个工具：%s，可用工具：%s" % (name, "、".join(TOOL_NAMES))}
+            return {"error": "没有这个工具：{}，可用工具：{}".format(name, "、".join(TOOL_NAMES))}
         schema = next(
             tool["function"]["parameters"] for tool in TOOLS if tool["function"]["name"] == name
         )
@@ -109,28 +109,27 @@ class Service:
                 try:
                     cleaned[key] = int(value)
                 except (TypeError, ValueError):
-                    return {"error": "参数 %s 应该是整数，收到 %r" % (key, value)}
+                    return {"error": f"参数 {key} 应该是整数，收到 {value!r}"}
                 continue
             if value is None:
                 continue
             text = str(value).strip()
-            if key.startswith(("start", "end")) or key == "date":
-                if not _ISO_DATE.match(text):
-                    return {"error": "参数 %s 必须是 YYYY-MM-DD，收到 %r" % (key, value)}
+            if (key.startswith(("start", "end")) or key == "date") and not _ISO_DATE.match(text):
+                return {"error": f"参数 {key} 必须是 YYYY-MM-DD，收到 {value!r}"}
             cleaned[key] = text
         for key in schema.get("required", []):
             if key not in cleaned:
-                return {"error": "缺少必填参数 %s" % key}
+                return {"error": f"缺少必填参数 {key}"}
         try:
             if name == "search_kb":
                 return self.retrieve(cleaned["query"], cleaned.get("top_k", 5))
             return getattr(self.tools, name)(**cleaned)
         except (TypeError, ValueError) as exc:
-            return {"error": "工具 %s 执行失败：%s" % (name, exc)}
+            return {"error": f"工具 {name} 执行失败：{exc}"}
 
     # -- 问答 -------------------------------------------------------------------
 
-    def chat(self, session_id: Optional[str], question: str) -> dict:
+    def chat(self, session_id: str | None, question: str) -> dict:
         trace = Trace(
             trace_id=self.traces.new_id(self.settings.today.isoformat()),
             question=question or "",
@@ -148,7 +147,7 @@ class Service:
         self.traces.save(trace)
         return payload
 
-    def _answer(self, trace: Trace, session_id: Optional[str], question: str) -> Answer:
+    def _answer(self, trace: Trace, session_id: str | None, question: str) -> Answer:
         try:
             if not question.strip():
                 return Answer(answer="没有收到问题内容，请再说一次。", answer_type="clarify")
@@ -171,8 +170,7 @@ class Service:
         except Exception as exc:  # noqa: BLE001 - 契约要求永不 500，但原因必须留痕
             trace.error("chat", exc)
             return Answer(
-                answer="这次回答失败了：%s。已经把完整错误记录在 trace 里，可以用 trace_id 查。"
-                % type(exc).__name__,
+                answer=f"这次回答失败了：{type(exc).__name__}。已经把完整错误记录在 trace 里，可以用 trace_id 查。",
                 answer_type="refusal",
             )
 
@@ -205,15 +203,15 @@ class Service:
             trace.error("llm", exc)
             trace.step("answer_live_failed", {"kind": exc.kind, "detail": exc.detail}, started=started)
             return Answer(
-                answer="模型服务这次没有正常返回（%s），为了不给出没有依据的数字，这个问题先不回答。"
-                "可以稍后重试；失败的真实原因记在 trace 里。" % _reason_cn(exc),
+                answer=f"模型服务这次没有正常返回（{_reason_cn(exc)}），为了不给出没有依据的数字，这个问题先不回答。"
+                "可以稍后重试；失败的真实原因记在 trace 里。",
                 answer_type="refusal",
-                notes=["live 模式失败：%s" % exc.detail],
+                notes=[f"live 模式失败：{exc.detail}"],
             )
 
     # -- trace ------------------------------------------------------------------
 
-    def get_trace(self, trace_id: str) -> Optional[dict]:
+    def get_trace(self, trace_id: str) -> dict | None:
         return self.traces.get(trace_id)
 
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Optional
 
 from .entities import wants_historical
 from .index import BM25Index, load_index
@@ -92,7 +91,7 @@ class Retriever:
     def __init__(self, index: BM25Index, today: date) -> None:
         self.index = index
         self.today = today
-        self._effective_to: dict[str, Optional[str]] = {}
+        self._effective_to: dict[str, str | None] = {}
         self._in_chain: set[str] = set()
         for doc_id, meta in index.docs_meta.items():
             successor = meta.get("superseded_by")
@@ -104,8 +103,8 @@ class Retriever:
     # -- 元数据过滤 -------------------------------------------------------------
 
     def _eligible(
-        self, doc_id: str, as_of: date, store_id: Optional[str], historical: bool = False
-    ) -> Optional[str]:
+        self, doc_id: str, as_of: date, store_id: str | None, historical: bool = False
+    ) -> str | None:
         """返回排除原因；返回 None 表示这篇文档可以进入打分。
 
         问的就是“以前那一版”时（`historical`），不再按生效时间过滤：
@@ -113,24 +112,24 @@ class Retriever:
         """
         meta = self.index.docs_meta.get(doc_id, {})
         if store_id and meta.get("stores_explicit") and store_id not in (meta.get("stores") or []):
-            return "文档声明只适用于 %s，与问题里的 %s 不符" % (",".join(meta.get("stores") or []), store_id)
+            return "文档声明只适用于 {}，与问题里的 {} 不符".format(",".join(meta.get("stores") or []), store_id)
         if historical:
             return None
         ends = self._effective_to.get(doc_id)
         if ends and as_of.isoformat() >= ends:
-            return "该版本自 %s 起已被 %s 取代" % (ends, meta.get("superseded_by"))
+            return "该版本自 {} 起已被 {} 取代".format(ends, meta.get("superseded_by"))
         starts = meta.get("effective_from")
         if starts and starts > as_of.isoformat() and doc_id in self._in_chain:
-            return "该版本自 %s 起才生效，晚于问题所指的 %s" % (starts, as_of.isoformat())
+            return f"该版本自 {starts} 起才生效，晚于问题所指的 {as_of.isoformat()}"
         return None
 
     def _multiplier(
         self,
         doc_id: str,
         as_of: date,
-        store_id: Optional[str],
-        year: Optional[int],
-        window: Optional[tuple[str, str]],
+        store_id: str | None,
+        year: int | None,
+        window: tuple[str, str] | None,
         numeric: bool = False,
     ) -> float:
         meta = self.index.docs_meta.get(doc_id, {})
@@ -184,7 +183,7 @@ class Retriever:
             expansions.extend(variants)
         return merged, expansions
 
-    def _history_factor(self, doc_id: str, historical: Optional[bool]) -> float:
+    def _history_factor(self, doc_id: str, historical: bool | None) -> float:
         """问旧口径时，已废止的那一版才是答案，给它加权。"""
         if not historical:
             return 1.0
@@ -209,7 +208,7 @@ class Retriever:
                 {
                     "doc_id": chunk.doc_id,
                     "chunk_id": chunk.chunk_id,
-                    "reason": "剔除了 %d 句指令式内容，只保留资料" % len(dropped),
+                    "reason": f"剔除了 {len(dropped)} 句指令式内容，只保留资料",
                     "dropped": dropped,
                 }
             )
@@ -234,12 +233,12 @@ class Retriever:
         self,
         query: str,
         top_k: int = 5,
-        as_of: Optional[date] = None,
-        store_id: Optional[str] = None,
-        year: Optional[int] = None,
-        window: Optional[tuple[str, str]] = None,
+        as_of: date | None = None,
+        store_id: str | None = None,
+        year: int | None = None,
+        window: tuple[str, str] | None = None,
         numeric: bool = False,
-        historical: Optional[bool] = None,
+        historical: bool | None = None,
     ) -> SearchResult:
         as_of = as_of or self.today
         if historical is None:

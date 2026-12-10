@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Iterable, Optional
 
 #: KB-001 §2.2 接受的三种日期格式。第三种是旧 POS 导出，**日在前**。
 _ISO = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
@@ -29,12 +29,12 @@ REMOVAL_REASONS = (
 )
 
 
-def normalise_id(value: Optional[str]) -> str:
+def normalise_id(value: str | None) -> str:
     """KB-001 §2.1：去首尾空白并转大写。`s01`、`S01 `、` p06` 都是可恢复的写法。"""
     return (value or "").strip().upper()
 
 
-def parse_date(value: Optional[str]) -> Optional[date]:
+def parse_date(value: str | None) -> date | None:
     """KB-001 §2.2：三种格式，`DD-MM-YYYY` 日在前。解析不了的返回 None。"""
     text = (value or "").strip()
     if not text:
@@ -52,7 +52,7 @@ def parse_date(value: Optional[str]) -> Optional[date]:
     return None
 
 
-def parse_amount(value: Optional[str]) -> tuple[Optional[int], str]:
+def parse_amount(value: str | None) -> tuple[int | None, str]:
     """返回 (分, 状态)。状态取值：`ok`、`empty`、`bad`。
 
     KB-001 §2.3 与 §3.2：`¥38.00` 与 `38.00` 是同一个金额；空金额直接剔除，**不回填**。
@@ -67,7 +67,7 @@ def parse_amount(value: Optional[str]) -> tuple[Optional[int], str]:
     return cents, "ok"
 
 
-def parse_qty(value: Optional[str]) -> Optional[int]:
+def parse_qty(value: str | None) -> int | None:
     """KB-001 §2.4：按整数解析。解析不了的按 0 处理，会被 §3.3 剔除。"""
     text = (value or "").strip()
     if not text:
@@ -99,7 +99,7 @@ class CleaningReport:
 
 def open_readonly(path: Path) -> sqlite3.Connection:
     """只读连接。"""
-    conn = sqlite3.connect("file:%s?mode=ro" % path.as_posix(), uri=True)
+    conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -120,7 +120,7 @@ def clean_rows(
             report.removed["1_unparseable_date"] += 1
             continue
         cents, status = parse_amount(row["amount"])
-        if status != "ok":
+        if status != "ok" or cents is None:
             report.removed["2_empty_amount"] += 1
             if status == "bad":
                 report.note_unparseable_amount += 1
@@ -171,7 +171,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 def build_clean_db(source: Path, target: Path) -> CleaningReport:
     """从只读的源库重建清洗表。返回清洗台账，供 `/api/health` 与数据质量面板使用。"""
     if not source.exists():
-        raise FileNotFoundError("找不到源数据库：%s" % source)
+        raise FileNotFoundError(f"找不到源数据库：{source}")
     src = open_readonly(source)
     try:
         stores = [tuple(r) for r in src.execute("SELECT store_id, store_name, category, district FROM stores")]

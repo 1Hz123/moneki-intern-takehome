@@ -33,7 +33,6 @@ def client(var_dir, monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
     from fastapi.testclient import TestClient
-
     from kbqa import retriever as retriever_module
     from kbqa import server
 

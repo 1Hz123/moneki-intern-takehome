@@ -122,7 +122,7 @@ def test_health_counts_indexed_documents_not_files(tmp_path):
     service.settings = SimpleNamespace(
         llm_mode="mock", today=date(2026, 9, 1), kb_dir=tmp_path
     )
-    service.tools = SimpleNamespace(cleaning_report=lambda: {}, valid_sales_rows=lambda: 3)
+    service.tools = SimpleNamespace(cleaning_report=dict, valid_sales_rows=lambda: 3)
     service.index = SimpleNamespace(
         docs_meta={"KB-001": {}, "KB-002": {}},
         chunks=[object(), object(), object()],
@@ -166,7 +166,7 @@ def test_loader_reads_txt_and_html_documents(tmp_path):
 
 def test_index_keeps_every_chunk_of_a_document(tmp_path):
     sections = [
-        "# 第 %d 节\n\n%s" % (index, "这是一段用于切块的正文，内容足够长，需要被切成多块。" * 8)
+        f"# 第 {index} 节\n\n{'这是一段用于切块的正文，内容足够长，需要被切成多块。' * 8}"
         for index in range(1, 5)
     ]
     (tmp_path / "KB-900_long.md").write_text("\n\n".join(sections), encoding="utf-8")

@@ -9,21 +9,21 @@ import traceback
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 
 @dataclass
 class Trace:
     trace_id: str
     question: str
-    session_id: Optional[str] = None
+    session_id: str | None = None
     started_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="milliseconds"))
     steps: list[dict] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     llm_calls: list[dict] = field(default_factory=list)
     _t0: float = field(default_factory=time.perf_counter)
 
-    def step(self, name: str, payload: Any = None, started: Optional[float] = None) -> None:
+    def step(self, name: str, payload: Any = None, started: float | None = None) -> None:
         now = time.perf_counter()
         self.steps.append(
             {
@@ -63,7 +63,7 @@ class Trace:
 
 class TraceStore:
     def __init__(self, capacity: int = 200) -> None:
-        self._data: "OrderedDict[str, dict]" = OrderedDict()
+        self._data: OrderedDict[str, dict] = OrderedDict()
         self._lock = threading.Lock()
         self.capacity = capacity
 
@@ -74,7 +74,7 @@ class TraceStore:
         `t-20260901-0001` 这种递增编号，局域网里任何人从 0001 往上试
         就能读到别人的问答。改成 128 位随机串，保留日期前缀只为看日志方便。
         """
-        return "t-%s-%s" % (today.replace("-", ""), secrets.token_hex(16))
+        return "t-{}-{}".format(today.replace("-", ""), secrets.token_hex(16))
 
     def save(self, trace: Trace) -> None:
         with self._lock:
@@ -83,6 +83,6 @@ class TraceStore:
             while len(self._data) > self.capacity:
                 self._data.popitem(last=False)
 
-    def get(self, trace_id: str) -> Optional[dict]:
+    def get(self, trace_id: str) -> dict | None:
         with self._lock:
             return self._data.get(trace_id)

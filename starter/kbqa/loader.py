@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Optional
+from typing import ClassVar
 
 #: 知识库里 md / txt / html 三种格式都有（README 与交接文档都这么写）。
 #: `.htm` 是老 OA 导出的另一种后缀，和 `.html` 一样按 HTML 解析。
@@ -16,7 +16,7 @@ SUPPORTED_SUFFIXES = {".md", ".markdown", ".txt", ".html", ".htm"}
 
 #: 文件名开头的编号就是 doc_id，与文件格式无关（契约 §0）。
 _DOC_ID = re.compile(r"^(KB-\d+)")
-_FRONT_MATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.S)
+_FRONT_MATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _STORE_CODE = re.compile(r"\bS\d{2}\b")
 
 #: 正文里的生效日期：优先“自 2026 年 8 月 15 日起”“生效日期：2026-07-01”这类明确写法。
@@ -27,8 +27,8 @@ _EFFECTIVE_PATTERNS = (
     re.compile(r"(?:执行|实施)(?:日期)?[：: ]\s*" + _CN_DATE),
 )
 _ANY_DATE = re.compile(_CN_DATE)
-_EMAIL_DATE = re.compile(r"^Date:\s*(.+)$", re.M)
-_MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+_EMAIL_DATE = re.compile(r"^Date:\s*(.+)$", re.MULTILINE)
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
 #: KB-001 §5.2：周报、会议纪要、活动复盘里的数字是人工估算，不能当答案。
 ESTIMATE_TYPES = {"周报", "会议纪要", "复盘", "活动复盘"}
@@ -43,13 +43,13 @@ class Document:
     fmt: str
     doc_type: str = ""
     status: str = "现行"
-    effective_from: Optional[date] = None
-    superseded_by: Optional[str] = None
+    effective_from: date | None = None
+    superseded_by: str | None = None
     stores: list[str] = field(default_factory=list)
     #: `stores` 是不是文档自己声明的。正文里认出来的门店只能当线索，
     #: 不能当硬过滤条件——KB-001 的正文里就举了 `s01` 当例子。
     stores_explicit: bool = False
-    updated_at: Optional[date] = None
+    updated_at: date | None = None
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -57,7 +57,7 @@ class Document:
         return self.doc_type in ESTIMATE_TYPES
 
     @property
-    def title_year(self) -> Optional[int]:
+    def title_year(self) -> int | None:
         match = re.search(r"(20\d{2})", self.title)
         return int(match.group(1)) if match else None
 
@@ -84,8 +84,8 @@ class _VisibleText(HTMLParser):
 
     #: 这些标签的内容不是可见正文。`meta`、`link` 是空元素，没有结束标签，
     #: 所以不能用它们加减深度，否则计数永远回不到 0，正文会整篇丢掉。
-    SKIP = {"script", "style", "head", "title", "nav", "footer"}
-    BLOCK = {
+    SKIP: ClassVar[set[str]] = {"script", "style", "head", "title", "nav", "footer"}
+    BLOCK: ClassVar[set[str]] = {
         "p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
         "section", "header", "table", "ul", "ol", "article",
     }
@@ -135,7 +135,7 @@ def decode_bytes(raw: bytes, path: Path, warnings: list[str]) -> str:
             return raw.decode(encoding)
         except UnicodeDecodeError:
             continue
-    warnings.append("%s：UTF-8 与 GB18030 都解不开，按替换字符读入" % path.name)
+    warnings.append(f"{path.name}：UTF-8 与 GB18030 都解不开，按替换字符读入")
     return raw.decode("utf-8", errors="replace")
 
 
@@ -159,7 +159,7 @@ def parse_front_matter(text: str) -> tuple[dict, str]:
     return meta, text[match.end():]
 
 
-def _as_date(value) -> Optional[date]:
+def _as_date(value) -> date | None:
     if isinstance(value, date):
         return value
     text = str(value or "").strip()
@@ -172,7 +172,7 @@ def _as_date(value) -> Optional[date]:
         return None
 
 
-def _effective_from_body(text: str) -> Optional[date]:
+def _effective_from_body(text: str) -> date | None:
     """没有 YAML 头时，从正文里认生效日期。"""
     for pattern in _EFFECTIVE_PATTERNS:
         match = pattern.search(text)
@@ -213,13 +213,13 @@ def _title_from_body(text: str, fallback: str) -> str:
             continue
         if stripped.startswith("Subject:"):
             return stripped.split(":", 1)[1].strip()
-        if stripped.startswith("标题：") or stripped.startswith("标题:"):
+        if stripped.startswith(("标题：", "标题:")):
             return stripped.split("：", 1)[-1].split(":", 1)[-1].strip()
         return stripped[:80]
     return fallback
 
 
-def load_document(path: Path) -> Optional[Document]:
+def load_document(path: Path) -> Document | None:
     """读一个文件。不是知识库文档（没有 KB 编号）时返回 None。"""
     warnings: list[str] = []
     raw = path.read_bytes()
@@ -283,7 +283,7 @@ def load_knowledge_base(kb_dir: Path) -> tuple[list[Document], list[str]]:
     warnings: list[str] = []
     seen: dict[str, Path] = {}
     if not kb_dir.exists():
-        return documents, ["知识库目录不存在：%s" % kb_dir]
+        return documents, [f"知识库目录不存在：{kb_dir}"]
     for path in sorted(kb_dir.rglob("*")):
         if not path.is_file() or path.name.startswith("."):
             continue
@@ -291,12 +291,11 @@ def load_knowledge_base(kb_dir: Path) -> tuple[list[Document], list[str]]:
             continue
         document = load_document(path)
         if document is None:
-            warnings.append("跳过没有 KB 编号的文件：%s" % path.name)
+            warnings.append(f"跳过没有 KB 编号的文件：{path.name}")
             continue
         if document.doc_id in seen:
             warnings.append(
-                "doc_id 重复：%s 同时出现在 %s 与 %s"
-                % (document.doc_id, seen[document.doc_id].name, path.name)
+                f"doc_id 重复：{document.doc_id} 同时出现在 {seen[document.doc_id].name} 与 {path.name}"
             )
             continue
         seen[document.doc_id] = path

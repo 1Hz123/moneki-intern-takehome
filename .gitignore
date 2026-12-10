@@ -3,10 +3,15 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
 
 # 运行产物
 starter/var/
 starter/pytest-of-*/
+
+# SQLite 的 WAL 边车文件：跟着 db 生成，但不该进仓库
+*.db-wal
+*.db-shm
 
 # 临时评测输出（要留存的报告放在 docs/ 下）
 /report.json

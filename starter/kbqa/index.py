@@ -8,7 +8,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import cast
 
 from .aliases import AliasTable, build_alias_table
 from .chunker import CHUNKER_VERSION, Chunk, chunk_documents
@@ -28,7 +28,7 @@ def content_key(kb_dir: Path) -> str:
     路径、长度、内容哈希都算进去：改名、增删、改内容都会让键变化。
     """
     digest = hashlib.sha256()
-    digest.update(("%s|%s|%s\n" % (INDEX_VERSION, CHUNKER_VERSION, TOKENIZER_VERSION)).encode())
+    digest.update((f"{INDEX_VERSION}|{CHUNKER_VERSION}|{TOKENIZER_VERSION}\n").encode())
     if not kb_dir.exists():
         digest.update(b"<missing-kb-dir>")
         return digest.hexdigest()
@@ -38,7 +38,7 @@ def content_key(kb_dir: Path) -> str:
             payload = path.read_bytes()
         except OSError:
             continue
-        digest.update(("F:%s:%d\n" % (relative, len(payload))).encode("utf-8", "replace"))
+        digest.update(f"F:{relative}:{len(payload)}\n".encode("utf-8", "replace"))
         digest.update(hashlib.sha256(payload).digest())
     return digest.hexdigest()
 
@@ -58,8 +58,8 @@ class BM25Index:
         docs_meta: dict[str, dict],
         aliases: AliasTable,
         key: str,
-        warnings: Optional[list[str]] = None,
-        texts: Optional[dict[str, str]] = None,
+        warnings: list[str] | None = None,
+        texts: dict[str, str] | None = None,
     ) -> None:
         self.chunks = chunks
         self.docs_meta = docs_meta
@@ -104,7 +104,7 @@ class BM25Index:
         return math.log(1 + (n - df + 0.5) / (df + 0.5))
 
     def score_terms(
-        self, weights: dict[str, float], allowed: Optional[set[int]] = None
+        self, weights: dict[str, float], allowed: set[int] | None = None
     ) -> dict[int, float]:
         """返回 {块下标: 分数}。`allowed` 是元数据过滤之后还留在场上的块。"""
         scores: dict[int, float] = {}
@@ -160,7 +160,7 @@ class BM25Index:
         }
 
     @classmethod
-    def from_json(cls, payload: dict) -> "BM25Index":
+    def from_json(cls, payload: dict) -> BM25Index:
         chunks = [Chunk(**item) for item in payload["chunks"]]
         return cls(
             chunks=chunks,
@@ -206,4 +206,6 @@ def load_index(kb_dir: Path, path: Path, rebuild: bool = False) -> BM25Index:
 
 
 def documents_of(index: BM25Index) -> list[Document]:  # pragma: no cover - 调试辅助
-    return list(index.docs_meta.values())
+    # `docs_meta` 里存的就是 Document 的序列化形式（见 BM25Index.from_json），
+    # 这里只给调试用，直接断言类型，不再逐条 isinstance 校验。
+    return cast("list[Document]", list(index.docs_meta.values()))

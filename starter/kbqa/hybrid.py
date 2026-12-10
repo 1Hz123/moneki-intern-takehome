@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, timedelta
-from typing import Optional
+from typing import TYPE_CHECKING, Any
 
 from . import render
 from .planner import Plan
@@ -22,11 +22,34 @@ _CAUSE_EVENT = re.compile(r"(故障|停业|整改|暂停|闭店|停售|检查|�
 class HybridAnswers:
     """混合路径。依赖 Answerer 提供的 `_call`/`_scope`/`_search`/`facts`。"""
 
+    if TYPE_CHECKING:
+        # 下面这些成员由继承本类的 `Answerer` 提供。这里只做类型声明，
+        # 运行时不生成任何代码，但能让 mypy 认出它们。
+        tools: Any
+        retriever: Any
+        facts: Any
+        catalog: Any
+        today: date
+        data_period: dict[str, str]
+
+        def _call(self, evidence: list[dict], name: str, **kwargs: Any) -> dict: ...
+        def _scope(self, plan: Plan, window: tuple[str, str] | None = None) -> str: ...
+        def _search(
+            self,
+            plan: Plan,
+            window: tuple[str, str] | None = None,
+            trace: Any = None,
+        ) -> SearchResult: ...
+        def answerable_hits(
+            self, plan: Plan, result: SearchResult, limit: int = 5
+        ) -> list: ...
+
     # -- 混合：达标 -------------------------------------------------------------
 
     def _answer_target(self, plan: Plan, trace=None) -> Answer:
         evidence: list[dict] = []
         window = self._first_month_window(plan) or plan.window
+        assert window is not None, "达标题必须带时间区间（由 planner 保证）"
         metrics = self._call(
             evidence,
             "query_metrics",
@@ -50,8 +73,7 @@ class HybridAnswers:
         verdict = "已达标，超出" if gap >= 0 else "未达标，差"
         gap_text = render.count(abs(gap))
         return Answer(
-            answer="%s目标为 %s %s（%s《%s》%s），实际 %s %s，%s %s。"
-            % (
+            answer="{}目标为 {} {}（{}《{}》{}），实际 {} {}，{} {}。".format(
                 head,
                 render.count(target),
                 unit,
@@ -60,7 +82,7 @@ class HybridAnswers:
                 self.facts.version_note(meta),
                 render.count(actual),
                 unit,
-                "%s %s" % (verdict, gap_text),
+                f"{verdict} {gap_text}",
                 unit,
             ),
             answer_type="hybrid",
@@ -96,7 +118,7 @@ class HybridAnswers:
             self.retriever.index.texts.get(hit.doc_id, "")
         )
 
-    def _first_month_window(self, plan: Plan) -> Optional[tuple[str, str]]:
+    def _first_month_window(self, plan: Plan) -> tuple[str, str] | None:
         if "首月" not in plan.standalone and "第一个月" not in plan.standalone:
             return None
         if not plan.product_id:
@@ -120,7 +142,9 @@ class HybridAnswers:
             return self._answer_price_as_of(plan, trace)
         evidence: list[dict] = []
         result = self._search(plan, trace=trace)
-        price, citation, meta = None, None, {}
+        price: float | None = None
+        citation: dict | None = None
+        meta: dict = {}
         for hit in sorted(
             self.answerable_hits(plan, result),
             key=lambda item: item.meta.get("effective_from") or "",
@@ -154,14 +178,13 @@ class HybridAnswers:
             latest = check.get("latest_price")
             if latest is None:
                 return Answer(
-                    answer="知识库里没有 %s 的调价通知，数据库里也没有它的成交记录，给不出价格。" % name,
+                    answer=f"知识库里没有 {name} 的调价通知，数据库里也没有它的成交记录，给不出价格。",
                     answer_type="refusal",
                     data_evidence=evidence,
                 )
             return Answer(
-                answer="知识库里没有找到 %s 的调价通知；数据库里最近一次成交的实收单价是 %s 元（%s）。"
-                "维表建档价是 %s 元，口径以实收为准。"
-                % (
+                answer="知识库里没有找到 {} 的调价通知；数据库里最近一次成交的实收单价是 {} 元（{}）。"
+                "维表建档价是 {} 元，口径以实收为准。".format(
                     name,
                     render.money(latest),
                     check.get("latest_date"),
@@ -172,18 +195,17 @@ class HybridAnswers:
             )
         latest = check.get("latest_price")
         lag = check.get("table_unit_price")
+        assert citation is not None, "拿到 price 时一定同时拿到了引用"
         pieces = [
-            "%s 现在的售价是 %s 元（%s《%s》%s）。"
-            % (name, render.money(price), citation["doc_id"], meta.get("title", ""), self.facts.version_note(meta))
+            "{} 现在的售价是 {} 元（{}《{}》{}）。".format(name, render.money(price), citation["doc_id"], meta.get("title", ""), self.facts.version_note(meta))
         ]
         if latest is not None:
             pieces.append(
-                "数据库里最近一次成交的实收单价是 %s 元，与通知一致。" % render.money(latest)
+                f"数据库里最近一次成交的实收单价是 {render.money(latest)} 元，与通知一致。"
             )
         if lag is not None and abs(float(lag) - price) >= 0.01:
             pieces.append(
-                "注意 products 维表里的建档价仍是 %s 元，由财务月底统一更新，属于维表滞后，不能当成交价。"
-                % render.money(lag)
+                f"注意 products 维表里的建档价仍是 {render.money(lag)} 元，由财务月底统一更新，属于维表滞后，不能当成交价。"
             )
         return Answer(
             answer="".join(pieces),
@@ -194,7 +216,9 @@ class HybridAnswers:
 
     def _answer_price_as_of(self, plan: Plan, trace=None) -> Answer:
         evidence: list[dict] = []
-        start, end = plan.window
+        window = plan.window
+        assert window is not None, "现价题必须带时间区间（由 planner 保证）"
+        start, end = window
         check = self._call(
             evidence,
             "unit_price_check",
@@ -208,22 +232,21 @@ class HybridAnswers:
         prices = check.get("observed_unit_prices") or {}
         if not prices:
             return Answer(
-                answer="%s %s 在数据库里没有成交记录，没法给出那天的实收单价。" % (label, name),
+                answer=f"{label} {name} 在数据库里没有成交记录，没法给出那天的实收单价。",
                 answer_type="data",
                 data_evidence=evidence,
             )
         pieces = []
         if len(prices) == 1:
             only = next(iter(prices))
-            pieces.append("%s %s 的实收单价是 %s 元（%d 行成交）。" % (label, name, only, check["rows"]))
+            pieces.append(f"{label} {name} 的实收单价是 {only} 元（{check['rows']} 行成交）。")
         else:
             detail = "；".join(
-                "%s %s 元（%d 行）"
-                % (store, max(bucket, key=bucket.get), bucket[max(bucket, key=bucket.get)])
+                f"{store} {max(bucket, key=bucket.get)} 元（{bucket[max(bucket, key=bucket.get)]} 行）"
                 for store, bucket in sorted(check.get("by_store", {}).items())
             )
             pieces.append(
-                "%s %s 各门店的实收单价并不一样：%s。" % (label, name, detail)
+                f"{label} {name} 各门店的实收单价并不一样：{detail}。"
             )
         result = self._search(plan, trace=trace)
         citations = []
@@ -239,18 +262,16 @@ class HybridAnswers:
                 if citation:
                     meta = self.retriever.index.docs_meta.get(hit.doc_id, {})
                     pieces.append(
-                        "当时生效的说明见 %s《%s》%s：%s"
-                        % (hit.doc_id, meta.get("title", ""), self.facts.version_note(meta), sentence)
+                        "当时生效的说明见 {}《{}》{}：{}".format(hit.doc_id, meta.get("title", ""), self.facts.version_note(meta), sentence)
                     )
                     citations = [citation]
                     break
             if citations:
                 break
         table_price = check.get("table_unit_price")
-        if table_price is not None and "%.2f" % table_price not in prices:
+        if table_price is not None and f"{table_price:.2f}" not in prices:
             pieces.append(
-                "products 维表里的建档价是 %s 元，与当天实收不一致，以实收为准。"
-                % render.money(table_price)
+                f"products 维表里的建档价是 {render.money(table_price)} 元，与当天实收不一致，以实收为准。"
             )
         return Answer(
             answer="".join(pieces),
@@ -263,7 +284,9 @@ class HybridAnswers:
 
     def _answer_anomaly(self, plan: Plan, trace=None) -> Answer:
         evidence: list[dict] = []
-        start, end = plan.window
+        window = plan.window
+        assert window is not None, "异常解释题必须带时间区间（由 planner 保证）"
+        start, end = window
         metrics = self._call(
             evidence,
             "query_metrics",
@@ -320,8 +343,7 @@ class HybridAnswers:
                 continue
             meta = self.retriever.index.docs_meta.get(hit.doc_id, {})
             return (
-                "原因见 %s《%s》%s：%s"
-                % (
+                "原因见 {}《{}》{}：{}".format(
                     hit.doc_id,
                     meta.get("title", ""),
                     self.facts.version_note(meta),
@@ -347,11 +369,13 @@ class HybridAnswers:
         zero = [day["date"] for day in days if day["net_revenue"] == 0]
         if not zero:
             return ""
-        return "其中 %s 共 %d 天没有任何营业额。" % ("、".join(zero), len(zero))
+        return f"其中 {'、'.join(zero)} 共 {len(zero)} 天没有任何营业额。"
 
     def _baseline(self, plan: Plan, evidence: list[dict]) -> str:
         """给异常一个参照：同样长度的上一个区间。"""
-        start, end = plan.window
+        window = plan.window
+        assert window is not None, "对照区间需要当前区间（由 planner 保证）"
+        start, end = window
         first, last = date.fromisoformat(start), date.fromisoformat(end)
         span = (last - first).days + 1
         previous = (first - timedelta(days=span)).isoformat(), (first - timedelta(days=1)).isoformat()
@@ -365,7 +389,7 @@ class HybridAnswers:
             store_id=plan.store_id,
             product_id=plan.product_id,
         )
-        return "作为对照，上一个同样长度的区间（%s 至 %s）净营业额为 %s 元。" % (
+        return "作为对照，上一个同样长度的区间（{} 至 {}）净营业额为 {} 元。".format(
             previous[0],
             previous[1],
             render.money(result["net_revenue"]),

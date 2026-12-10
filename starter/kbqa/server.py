@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
@@ -18,7 +18,7 @@ from .hardening import (
 from .service import Service
 
 app = FastAPI(title="经营看板 + 问答服务", version="0.9.3")
-_service: Optional[Service] = None
+_service: Service | None = None
 
 
 def service() -> Service:
@@ -42,24 +42,24 @@ def _as_text(value: Any) -> str:
 
 
 class ChatRequest(BaseModel):
-    session_id: Optional[Any] = None
-    question: Optional[Any] = None
+    session_id: Any | None = None
+    question: Any | None = None
 
 
 class RetrieveRequest(BaseModel):
-    query: Optional[Any] = None
+    query: Any | None = None
     #: 只要求是正整数；超过索引片段总数时由服务按总数封顶（契约 §4）。
     top_k: int = Field(default=5, ge=1)
 
 
-def _bad_date(*values: str) -> Optional[JSONResponse]:
+def _bad_date(*values: str) -> JSONResponse | None:
     for value in values:
         try:
             date.fromisoformat(value)
         except (TypeError, ValueError):
             return JSONResponse(
                 status_code=400,
-                content={"error": "日期格式必须是 YYYY-MM-DD，收到 %r" % value},
+                content={"error": f"日期格式必须是 YYYY-MM-DD，收到 {value!r}"},
             )
     return None
 
@@ -73,8 +73,8 @@ def health() -> dict:
 def metrics_summary(
     start: str = Query(...),
     end: str = Query(...),
-    store_id: Optional[str] = None,
-    product_id: Optional[str] = None,
+    store_id: str | None = None,
+    product_id: str | None = None,
 ):
     bad = _bad_date(start, end)
     return bad or service().metrics_summary(start, end, store_id, product_id)
@@ -84,8 +84,8 @@ def metrics_summary(
 def metrics_daily(
     start: str = Query(...),
     end: str = Query(...),
-    store_id: Optional[str] = None,
-    product_id: Optional[str] = None,
+    store_id: str | None = None,
+    product_id: str | None = None,
 ):
     bad = _bad_date(start, end)
     if bad:
@@ -97,8 +97,7 @@ def metrics_daily(
         return JSONResponse(
             status_code=400,
             content={
-                "error": "日期区间最长 %d 天（收到 %d 天），请缩小范围"
-                % (current.settings.max_daily_days, days)
+                "error": f"日期区间最长 {current.settings.max_daily_days} 天（收到 {days} 天），请缩小范围"
             },
         )
     return current.metrics_daily(start, end, store_id, product_id)
@@ -119,7 +118,7 @@ def chat(request: ChatRequest) -> dict:
 def trace(trace_id: str):
     payload = service().get_trace(trace_id)
     if payload is None:
-        return JSONResponse(status_code=404, content={"error": "没有这个 trace_id：%s" % trace_id})
+        return JSONResponse(status_code=404, content={"error": f"没有这个 trace_id：{trace_id}"})
     return payload
 
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from typing import Optional
 
 MAX_TURNS = 6
 MAX_SESSIONS = 500
@@ -12,18 +11,18 @@ MAX_SESSIONS = 500
 
 class SessionStore:
     def __init__(self, max_sessions: int = MAX_SESSIONS, max_turns: int = MAX_TURNS) -> None:
-        self._data: "OrderedDict[str, list[dict]]" = OrderedDict()
+        self._data: OrderedDict[str, list[dict]] = OrderedDict()
         self._lock = threading.Lock()
         self.max_sessions = max_sessions
         self.max_turns = max_turns
 
-    def history(self, session_id: Optional[str]) -> list[dict]:
+    def history(self, session_id: str | None) -> list[dict]:
         if not session_id:
             return []
         with self._lock:
             return list(self._data.get(session_id, []))
 
-    def append(self, session_id: Optional[str], turn: dict) -> None:
+    def append(self, session_id: str | None, turn: dict) -> None:
         if not session_id:
             return
         with self._lock:

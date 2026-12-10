@@ -81,7 +81,7 @@ class BodyLimitMiddleware:
         if declared and declared.isdigit() and int(declared) > self.max_bytes:
             await _drain(receive, min(int(declared), DRAIN_LIMIT))
             await _send_json(
-                send, 413, {"error": "请求体超过 %d 字节上限" % self.max_bytes}
+                send, 413, {"error": f"请求体超过 {self.max_bytes} 字节上限"}
             )
             return
 
@@ -113,7 +113,7 @@ class BodyLimitMiddleware:
             # 有些 ASGI 客户端（含测试客户端）此时不会再喂 body，继续 receive 会死锁。
             # 直接 413 并关闭连接，客户端至少能拿到状态码。
             await _send_json(
-                send, 413, {"error": "请求体超过 %d 字节上限" % self.max_bytes}
+                send, 413, {"error": f"请求体超过 {self.max_bytes} 字节上限"}
             )
 
 
