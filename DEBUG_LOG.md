@@ -692,4 +692,57 @@ smoke.cmd -Base http://127.0.0.1:8000               # PASS 22  FAIL 0
   写死 `src = ["starter"]` 之后两个目录都是 `All checks passed!`。这不是给代码打补丁，
   是补上本来缺的工具配置。
 
+### 9.9 一条实测记录：换个目录，四条命令全红
+
+这不是假设，是一次真实复现。在 `starter` 目录下把四条命令敲了一遍，四条全报错，
+其中三条是路径问题、一条是**同一份代码因为工作目录不同而被判违规**。
+
+| # | 输入 | 输出 | 根因 |
+|---|---|---|---|
+| 1 | `ruff check .` | `I001 Import block is un-sorted`，指向 `tests\conftest.py:35` | isort 的 first-party 按**当前工作目录**推断：在 `starter` 下 `kbqa` 成了自家包，要求与 `fastapi` 之间空一行；在仓库根下它算第三方包，同段不空行。同一份代码、同一个 ruff，换个目录结论相反 |
+| 2 | `pytest starter\tests eval\tests` | `file or directory not found: starter\tests` | 已经站在 `starter` 里了，再写 `starter\tests` 就变成 `starter\starter\tests` |
+| 3 | `run_eval.py` / `uv run python run_eval.py` | `CommandNotFoundException` / `can't open file ...\starter\run_eval.py` | 脚本在 `eval\` 下，不在 `starter`；`uv run` 只换解释器，不会修路径 |
+| 4 | `smoke.cmd` | `CommandNotFoundException`，附带 `Suggestion: 改为键入 .\smoke.cmd` | PowerShell 不执行当前目录下的程序，必须显式写 `.\` |
+
+处置：
+
+- **问题 1 补配置，不补空行**。新增 `ruff.toml`，内容只有一行 `src = ["starter"]`，把“谁是自己人”
+  写死；`conftest.py` 里 fastapi 与 kbqa 之间补一个空行。之后两个目录都是 `All checks passed!`。
+  只补空行的话，从根目录跑会反转成同样的 I001——那是拿代码迁就工具的工作目录。
+- **问题 2–4 不改代码**，改的是“每条命令该在哪个目录跑”。把正确的四组命令写进本文档，
+  以后照抄即可：
+
+```powershell
+# 静态检查：两个目录都行，结果一致
+cd D:\AIproject\moneki-intern-takehome
+& "D:\pyhon\Scripts\ruff.exe" check .
+& "D:\pyhon\python.exe" -m mypy .
+
+# 全量测试（150 条，约 65 秒）
+& "D:\pyhon\python.exe" -m pytest starter\tests eval\tests -q
+
+# 评测：先起服务，再打分
+cd starter
+.\.venv\Scripts\python.exe -m uvicorn kbqa.server:app --host 127.0.0.1 --port 8000
+cd ..
+& "D:\pyhon\python.exe" eval\run_eval.py --questions eval\public_questions.jsonl --out tmp_eval
+
+# 冒烟（服务已起）
+cd starter
+.\smoke.cmd -Base http://127.0.0.1:8000
+```
+
+一条容易混的事实：`mypy .` 在 `starter` 下报 **34** 个文件、在仓库根下报 **37** 个，
+差的三个是 `eval/` 下的文件。两次都是 `Success`，文档里以 37 为准。
+
+验证（本次实测）：
+
+```
+ruff check .（根目录）        All checks passed!
+ruff check .（starter 下）    All checks passed!
+mypy .                        37 source files, no issues
+pytest（根目录）              150 passed in 65.78s
+pytest（starter 下 tests ..\eval\tests）  150 passed in 68.13s
+```
+
 
