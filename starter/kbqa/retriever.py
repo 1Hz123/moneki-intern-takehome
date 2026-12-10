@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -29,6 +30,15 @@ ESTIMATE_DOC_PENALTY = 0.7
 #: top-k 里一篇文档最多占一格：多留几篇不同的文档，比同一篇留两段有用；
 #: 回答需要更多段落时另外按 doc_id 取。
 MAX_CHUNKS_PER_DOC = 1
+
+#: 元数据没写 superseded_by 时，从“已废止”文档的正文里认现行版本。
+#: knowledge_base/README.md §2.4 要求旧版写明现行版本是哪一份，所以这是有依据的兜底；
+#: 只认明确写法，不把普通的“见 KB-xxx”当成取代关系。
+_BODY_SUCCESSOR = (
+    re.compile(r"现行版本(?:见|为|是)\s*[:：]?\s*(KB-\d{3})"),
+    re.compile(r"(?:已被|已由|由)\s*(KB-\d{3})\s*(?:取代|替代)"),
+    re.compile(r"被\s*(KB-\d{3})\s*取代"),
+)
 
 
 @dataclass
@@ -93,12 +103,81 @@ class Retriever:
         self.today = today
         self._effective_to: dict[str, str | None] = {}
         self._in_chain: set[str] = set()
-        for doc_id, meta in index.docs_meta.items():
-            successor = meta.get("superseded_by")
-            if successor and successor in index.docs_meta:
-                self._effective_to[doc_id] = index.docs_meta[successor].get("effective_from")
+        self._successor: dict[str, str] = {}
+        self._build_version_chains()
+
+    # -- 版本链 -----------------------------------------------------------------
+
+    def _successor_of(self, doc_id: str) -> str:
+        """谁取代了这篇文档。
+
+        优先用 YAML 头的 superseded_by；没写（或写了不存在的编号）时，
+        如果文档状态是已废止/作废，再从正文里找“现行版本见 KB-xxx”这类明确说法。
+        """
+        meta = self.index.docs_meta.get(doc_id, {})
+        declared = str(meta.get("superseded_by") or "").strip()
+        if declared and declared in self.index.docs_meta and declared != doc_id:
+            return declared
+        status = str(meta.get("status") or "")
+        if "废止" not in status and "作废" not in status:
+            return ""
+        text = self.index.texts.get(doc_id, "")
+        for pattern in _BODY_SUCCESSOR:
+            match = pattern.search(text)
+            if not match:
+                continue
+            candidate = match.group(1)
+            if candidate in self.index.docs_meta and candidate != doc_id:
+                return candidate
+        return ""
+
+    def _build_version_chains(self) -> None:
+        """把同一份制度的多个版本收成一个版本族，按生效日期算各自的失效时间。
+
+        不能只看“直接下一版”：如果旧版都指向最新版（KB-012→KB-019、
+        KB-013→KB-019），直接取后继的生效日会让 KB-012 一直有效到 8 月。
+        先把互相指向的文档连成连通分量，再在族内取“比自更晚的最早生效日”
+        作为本版失效时间，链式和星式两种写法都能处理。
+        """
+        meta = self.index.docs_meta
+        adjacency: dict[str, set[str]] = {doc_id: set() for doc_id in meta}
+        for doc_id in meta:
+            successor = self._successor_of(doc_id)
+            if not successor:
+                continue
+            self._successor[doc_id] = successor
+            adjacency[doc_id].add(successor)
+            adjacency[successor].add(doc_id)
+
+        visited: set[str] = set()
+        for start in meta:
+            if start in visited:
+                continue
+            component: list[str] = []
+            stack = [start]
+            visited.add(start)
+            while stack:
+                node = stack.pop()
+                component.append(node)
+                for neighbour in adjacency.get(node, ()):
+                    if neighbour not in visited:
+                        visited.add(neighbour)
+                        stack.append(neighbour)
+            if len(component) < 2:
+                continue
+            dated = sorted(
+                (meta[doc_id].get("effective_from"), doc_id)
+                for doc_id in component
+                if meta[doc_id].get("effective_from")
+            )
+            for doc_id in component:
                 self._in_chain.add(doc_id)
-                self._in_chain.add(successor)
+                own = meta[doc_id].get("effective_from")
+                if not own:
+                    continue
+                later = [(day, other) for day, other in dated if day > own]
+                if later:
+                    self._effective_to[doc_id] = later[0][0]
 
     # -- 元数据过滤 -------------------------------------------------------------
 
@@ -117,7 +196,9 @@ class Retriever:
             return None
         ends = self._effective_to.get(doc_id)
         if ends and as_of.isoformat() >= ends:
-            return "该版本自 {} 起已被 {} 取代".format(ends, meta.get("superseded_by"))
+            return "该版本自 {} 起已被 {} 取代".format(
+                ends, self._successor.get(doc_id) or meta.get("superseded_by")
+            )
         starts = meta.get("effective_from")
         if starts and starts > as_of.isoformat() and doc_id in self._in_chain:
             return f"该版本自 {starts} 起才生效，晚于问题所指的 {as_of.isoformat()}"
