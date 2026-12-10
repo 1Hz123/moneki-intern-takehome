@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """公开题库本身的体检 + 标准答案假服务的满分验证。
 
 运行：
@@ -25,15 +26,9 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import run_eval as R
-from test_run_eval import (
-    KB_DIR,
-    PUBLIC_QUESTIONS,
-    FakeArgs,
-    ParaphrasingStub,
-    Service,
-    Stub,
-)
+import run_eval as R                                   # noqa: E402
+from test_run_eval import (KB_DIR, PUBLIC_QUESTIONS,   # noqa: E402
+                           FakeArgs, ParaphrasingStub, Service, Stub)
 
 # 本次公开题库的类别与分值。
 EXPECTED_COUNTS = {"metrics": 6, "retrieval": 15, "health": 1}
@@ -113,19 +108,20 @@ class TestPublicQuestionFile(PublicSetCase):
             for i, turn in enumerate(q.get("turns") or []):
                 key = turn["question"]
                 self.assertNotIn(key, seen,
-                                 f"{q['id']} 第 {i + 1} 轮与 {seen.get(key)} 问法完全相同")
+                                 "%s 第 %d 轮与 %s 问法完全相同" % (q["id"], i + 1,
+                                                                seen.get(key)))
                 seen[key] = q["id"]
 
     def test_every_referenced_document_exists(self):
         for q in self.questions:
             for key in ("gold_all", "gold_any"):
                 for doc_id in q.get(key) or []:
-                    self.assertIn(doc_id, self.kb.docs, "{} -> {}".format(q["id"], doc_id))
+                    self.assertIn(doc_id, self.kb.docs, "%s -> %s" % (q["id"], doc_id))
             for turn in q.get("turns") or []:
                 for key in ("cite_all", "cite_any", "cite_none"):
                     for doc_id in (turn["checks"].get(key) or []):
                         self.assertIn(doc_id, self.kb.docs,
-                                      "{} -> {}".format(q["id"], doc_id))
+                                      "%s -> %s" % (q["id"], doc_id))
 
     def test_public_set_only_references_documents_that_ship(self):
         """公开题库只允许提到随包发出的那些文档。

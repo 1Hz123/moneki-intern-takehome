@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """`run_eval.py` 的自测：只依赖标准库，全部在本进程内的空闲端口上跑。
 
 运行：
@@ -24,7 +25,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import socket
 import socketserver
 import sys
 import tempfile
@@ -32,12 +32,11 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import run_eval as R
+import run_eval as R  # noqa: E402
 
 EVAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KB_DIR = os.path.join(EVAL_DIR, os.pardir, "knowledge_base")
@@ -79,7 +78,7 @@ BASELINE = {"start": "2026-05-01", "end": "2026-08-31", "store_id": None,
 
 def fmt_number(value) -> str:
     number = float(value)
-    return str(int(number)) if number.is_integer() else (f"{number:.2f}")
+    return str(int(number)) if number.is_integer() else ("%.2f" % number)
 
 
 def fmt_number_paraphrased(value) -> str:
@@ -88,8 +87,8 @@ def fmt_number_paraphrased(value) -> str:
     if number == 100:
         return "100.00%"
     if number.is_integer():
-        return f"{int(number):,}"
-    return f"{number:,.2f}"
+        return "{:,}".format(int(number))
+    return "{:,.2f}".format(number)
 
 
 _TOKEN_RE = __import__("re").compile(r"[\d,]+(?:\.\d+)?%?")
@@ -144,8 +143,8 @@ class Stub:
         self.sessions: list[str] = []
         self.tampered = False
         self.facts_via_quote = 0
-        self.health: dict[str, Any] = {"status": "ok", "llm_mode": "mock", "kb_docs": 0,
-                                       "kb_chunks": 1, "valid_sales_rows": 0}
+        self.health = {"status": "ok", "llm_mode": "mock", "kb_docs": 0,
+                       "kb_chunks": 1, "valid_sales_rows": 0}
         for q in questions:
             if q.get("category") == "health":
                 for name, spec in (q.get("expect") or {}).items():
@@ -180,11 +179,12 @@ class Stub:
         if self._varies("numbers_all", checks) and numbers:
             numbers = numbers[1:]
         for spec in numbers:
-            parts.append("数字 {}".format(self.render_number(spec["value"])))
+            parts.append("数字 %s" % self.render_number(spec["value"]))
         if checks.get("numbers_any") and not self._varies("numbers_any", checks):
-            parts.append("数字 {}".format(self.render_number(checks["numbers_any"][0]["value"])))
+            parts.append("数字 %s"
+                         % self.render_number(checks["numbers_any"][0]["value"]))
         if self._varies("numbers_none", checks):
-            parts.append("数字 {}".format(fmt_number(checks["numbers_none"][0]["value"])))
+            parts.append("数字 %s" % fmt_number(checks["numbers_none"][0]["value"]))
         if self._varies("numbers_none_beyond_question", checks):
             parts.append("平均工资大约 8888 元")
         if (self.variation == "number_flood"
@@ -203,7 +203,7 @@ class Stub:
         delta = checks.get("signed_delta")
         if delta:
             if self.variation != "signed_delta_number":
-                parts.append("差了 {}".format(self.render_number(abs(delta["value"]))))
+                parts.append("差了 %s" % self.render_number(abs(delta["value"])))
             if self.variation != "signed_delta_word":
                 parts.append(self.pick_word(delta["words"]))
             if self.variation == "signed_delta_both_ways":
@@ -248,7 +248,8 @@ class Stub:
                                                       text, number, quotes)
                 if not served:
                     parts.append(text if text is not None
-                                 else "文档里写的是 {}".format(self.render_number(number["value"])))
+                                 else "文档里写的是 %s"
+                                      % self.render_number(number["value"]))
         if checks.get("cite_max") == 0 and checks.get("text_any"):
             parts.append(self.no_cause_aside())
         answer = "；".join(parts) if parts else self.placeholder()
@@ -275,7 +276,7 @@ class Stub:
             wanted = checks.get("evidence_numbers")
             if wanted is None:
                 wanted = checks.get("numbers_all") or []
-            result = {f"value_{i}": spec["value"] for i, spec in enumerate(wanted)}
+            result = {"value_%d" % i: spec["value"] for i, spec in enumerate(wanted)}
             any_of = checks.get("evidence_numbers_any") or []
             if any_of and self.variation != "evidence_numbers_any":
                 result["value_any"] = any_of[0]["value"]
@@ -291,7 +292,7 @@ class Stub:
                 evidence = []
         return {"answer": answer, "answer_type": answer_type,
                 "citations": citations, "data_evidence": evidence,
-                "trace_id": f"t-{qid}-{index}"}
+                "trace_id": "t-%s-%d" % (qid, index)}
 
     # -- 可以被"换一种说法"的 stub 覆盖掉的部分 ------------------------
     facts_in_quotes = False
@@ -393,7 +394,7 @@ class Stub:
                 docs = docs[:max(1, top_k - 2)]      # 先取 top-k 再过滤的样子
             if self.variation == "results_too_many":
                 docs = docs + filler[top_k:top_k + 2]
-            results = [{"doc_id": d, "chunk_id": f"{d}#1",
+            results = [{"doc_id": d, "chunk_id": "%s#1" % d,
                         "score": 10.0 - i, "text": "片段"}
                        for i, d in enumerate(docs)]
             if self.variation == "results_shape":
@@ -459,7 +460,7 @@ class ParaphrasingStub(Stub):
     @staticmethod
     def evidence_entry(result: dict) -> dict:
         return {"sql": "SELECT * FROM sales_clean WHERE date BETWEEN ? AND ?",
-                "result": {k: (f"{v:,}" if isinstance(v, int) else v)
+                "result": {k: ("{:,}".format(v) if isinstance(v, int) else v)
                            for k, v in result.items()}}
 
 
@@ -478,34 +479,8 @@ class DumpingStub(ParaphrasingStub):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
 
-    #: `ThreadingHTTPServer` 建 handler 时把服务器实例塞进来；声明出来才能访问
-    #: 我们在 `Service.__init__` 里挂上去的 `stub` / `hostile` / `delay`。
-    server: QuietServer
-
     def log_message(self, fmt, *args):      # 静音
         pass
-
-    def finish(self):
-        """先半关闭写端、把对端剩下的数据读干，最后才真正关闭连接。
-
-        Windows 在发送缓冲区还有未确认数据时直接 `close()` 会给对端回 RST，
-        客户端那侧就变成 WinError 10053/10054（"连接被中止"），而不是读到
-        我们刚写好的响应体。hostile 用例恰恰是靠"读响应体"来验证判据的：
-        一 RST 就变成"请求失败"，`bad_utf8` 报不出 UTF-8、`huge_body` 报不出
-        超过上限。半关闭（FIN）+ 读干再关闭是标准的优雅关闭顺序。
-        """
-        try:
-            self.wfile.flush()
-            self.connection.shutdown(socket.SHUT_WR)
-            self.connection.settimeout(0.5)
-            while self.connection.recv(4096):
-                pass
-        except OSError:
-            pass
-        try:
-            super().finish()
-        except OSError:
-            pass
 
     # -- 输出 ----------------------------------------------------------
     def _send(self, code: int, payload, raw: bytes | None = None):
@@ -530,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
         elif mode == "500":
             self._send(500, {"detail": "内部错误"})
         elif mode == "not_json":
-            self._send(200, None, raw="<html>不是 JSON</html>".encode())
+            self._send(200, None, raw="<html>不是 JSON</html>".encode("utf-8"))
         elif mode == "empty":
             self._send(200, None, raw=b"")
         elif mode == "wrong_types":
@@ -627,11 +602,6 @@ class QuietServer(ThreadingHTTPServer):
     整套测试会慢得没法用。服务名对测试毫无意义，直接用地址。
     """
 
-    #: 由 `Service.__init__` 赋值，handler 通过 `self.server.xxx` 读。
-    stub: Any = None
-    hostile: str | None = None
-    delay: float = 0.3
-
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
         host, port = self.server_address[:2]
@@ -655,7 +625,7 @@ class Service:
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.server.server_address[1]}"
+        return "http://127.0.0.1:%d" % self.server.server_address[1]
 
     def stop(self) -> None:
         self.server.shutdown()
@@ -953,7 +923,7 @@ class TestPerfectStub(EvalCase):
         for name in ALL_CHECKS:
             if name in ("expect.net_revenue", "expect.kb_docs"):
                 continue
-            self.assertIn(name, seen, f"{name} 没有被任何一道题考到")
+            self.assertIn(name, seen, "%s 没有被任何一道题考到" % name)
 
 
 class TestParaphrasingStub(EvalCase):
@@ -996,7 +966,7 @@ class TestVariations(EvalCase):
     def assert_only_red(self, variation, expected_check):
         report = self.run_eval(gallery(), variation=variation)
         self.assertEqual({expected_check}, self.failed_checks(report),
-                         f"变体 {variation} 应该只让 {expected_check} 变红")
+                         "变体 %s 应该只让 %s 变红" % (variation, expected_check))
         self.assertLess(report["total"]["earned"], report["total"]["points"])
 
     def test_answer_type_in(self):
@@ -1325,7 +1295,7 @@ class TestAdversarialResponses(unittest.TestCase):
                    for c in t["checks"] if not c["passed"]]
         self.assertTrue(reasons, "应该有失败的检查")
         self.assertTrue(any(needle in r for r in reasons),
-                        f"没有一条原因提到 {needle!r}：{reasons}")
+                        "没有一条原因提到 %r：%s" % (needle, reasons))
         self.assertEqual(0.0, report["total"]["earned"])
 
     def test_ten_thousand_nested_arrays(self):
@@ -1437,7 +1407,8 @@ class TestScoringAndReport(EvalCase):
         tmp = tempfile.mkdtemp(prefix="t3a-eval-")
         path = os.path.join(tmp, "questions.jsonl")
         with open(path, "w", encoding="utf-8") as fh:
-            fh.writelines(json.dumps(q, ensure_ascii=False) + "\n" for q in questions)
+            for q in questions:
+                fh.write(json.dumps(q, ensure_ascii=False) + "\n")
         service = Service(Stub(questions, self.kb))
         try:
             code = R.main(["--base-url", service.url, "--questions", path,
