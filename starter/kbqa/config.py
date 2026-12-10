@@ -42,6 +42,9 @@ class Settings:
     llm_timeout: float
     chat_budget: float
     max_daily_days: int
+    #: 显式指定索引缓存文件；不填就按 INDEX_PATH 或默认路径算。
+    #: 测试里直接构造 Settings 时要填，否则会把仓库里那份缓存写脏。
+    index_file: Path | None = None
 
     @property
     def source_db(self) -> Path:
@@ -54,7 +57,11 @@ class Settings:
     @property
     def index_path(self) -> Path:
         # 索引缓存跟着仓库走，clone 下来就能直接起服务，不用等建索引。
-        return PROJECT_DIR / ".cache" / "index.json"
+        # 换一套知识库时用 INDEX_PATH 指到别的文件：缓存本身按内容哈希校验，
+        # 但两套数据各自留一份，重启时不用互相覆盖重建（也就不会两个进程抢写同一文件）。
+        if self.index_file is not None:
+            return self.index_file
+        return _path_from_env("INDEX_PATH", PROJECT_DIR / ".cache" / "index.json")
 
     @property
     def live(self) -> bool:

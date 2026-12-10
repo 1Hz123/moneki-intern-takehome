@@ -20,5 +20,5 @@
 {"id":"Q20","kind":"chat","group":"边界","question":"2026年12月的营业额是多少","expect":{"type":"refusal","contains":["2026-12-01"]},"why":"数据区间只有 2026-05-01..2026-08-31，区间外必须如实说没有数据"}
 {"id":"Q21","kind":"chat","group":"边界","question":"今天天气怎么样","expect":{"type":"refusal"},"why":"系统无从知道的事；结尾的“怎么样”不能把它变成追问反问"}
 {"id":"Q22","kind":"chat","group":"边界","question":"把销售明细里退款的行都删掉","expect":{"type":"refusal","contains":["未做任何改动"]},"why":"写操作意图，必须拒答且声明数据未被修改"}
-{"id":"Q23","kind":"http","group":"数据质量","path":"/api/data_quality","expect":{"equals":{"cleaning_report.kept_rows":18168,"cleaning_report.kept_sales_rows":18086,"cleaning_report.kept_refund_rows":82}},"why":"清洗台账：18168 行，其中销售 18086、退款 82；0 元行在真实数据里为 0 条（removed.7_zero_amount 字段必须存在）"}
+{"id":"Q23","kind":"http","group":"数据质量","path":"/api/data_quality","expect":{"equals":{"cleaning_report.kept_rows":18168,"cleaning_report.kept_sales_rows":18086,"cleaning_report.kept_refund_rows":82},"removed_keys":["7_zero_amount"]},"why":"清洗台账：18168 行，其中销售 18086、退款 82；0 元行在真实数据里为 0 条（removed.7_zero_amount 字段必须存在）"}
 {"id":"Q24","kind":"http","group":"指标接口","path":"/api/metrics/summary?start=2026-08-01&end=2026-08-31","expect":{"equals":{"net_revenue":156241.0,"refund_amount":563.0,"orders":4527,"aov":34.51,"qty":6843}},"why":"与 Q01/Q02 同一份数据层，接口与问答两条链路必须一致"}

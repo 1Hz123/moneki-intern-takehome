@@ -79,10 +79,11 @@ def check_http(case: dict, base: str) -> tuple[bool, list[str]]:
                 problems.append(f"{dotted} = {got}，期望 {want}")
         elif got != want:
             problems.append(f"{dotted} = {got}，期望 {want}")
-    # 0 元行的计数键必须还在（值为 0 也算通过），这是第四轮新增的清洗口径
+    # 清洗台账里的键必须还在（值为 0 也算通过），用来盯住口径字段没被改动
     removed = dig(payload, "cleaning_report.removed")
-    if case["id"] == "Q23" and (not isinstance(removed, dict) or "7_zero_amount" not in removed):
-        problems.append("cleaning_report.removed 里没有 7_zero_amount 键")
+    for key in case["expect"].get("removed_keys", []):
+        if not isinstance(removed, dict) or key not in removed:
+            problems.append(f"cleaning_report.removed 里没有 {key} 键")
     return (not problems), problems or ["OK"]
 
 
@@ -90,12 +91,18 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://127.0.0.1:8000")
     parser.add_argument("--only", default=None, help="只跑某个分组，例如 指标 / 历史版本 / 边界")
+    parser.add_argument(
+        "--questions",
+        default=str(QUESTIONS),
+        help="题库文件，默认 docs/verification/questions.jsonl；换数据集时指到 questions_alt.jsonl",
+    )
     args = parser.parse_args()
     base = args.base.rstrip("/")
+    questions = Path(args.questions)
 
     cases = [
         json.loads(line)
-        for line in QUESTIONS.read_text(encoding="utf-8").splitlines()
+        for line in questions.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     if args.only:

@@ -1,0 +1,20 @@
+{"id":"A01","kind":"chat","group":"指标","question":"2026年1月全部门店的净营业额是多少","expect":{"type":"data","contains":["45300.00","439"]},"why":"构造时算的 2026-01：净额 45300.00、订单 439；『全部门店』要合计，不能给分店明细"}
+{"id":"A02","kind":"chat","group":"指标","question":"2026年1月的订单数和客单价分别是多少","expect":{"type":"data","contains":["439","103.19"]},"why":"45300.00 ÷ 439 = 103.19（四舍五入 2 位）"}
+{"id":"A03","kind":"chat","group":"指标","question":"2026年1月S03的净营业额和订单数是多少","expect":{"type":"data","contains":["16025.00","107"]},"why":"门店编号紧贴中文（1月S03的），考 CJK 邻接；S03 单月 16025.00 / 107 单"}
+{"id":"A04","kind":"chat","group":"指标","question":"2025年11月的退款金额是多少","expect":{"type":"data","contains":["383.00"]},"why":"退款行金额取绝对值：2025-11 合计 383.00"}
+{"id":"A05","kind":"chat","group":"排行","question":"2026年1月各门店净营业额排名","expect":{"type":"data","contains":["16025.00","11234.00","10654.00","7387.00"]},"why":"S03 16025 > S01 11234 > S02 10654 > S04 7387"}
+{"id":"A06","kind":"chat","group":"排行","question":"2025年12月销量最高的商品是什么","expect":{"type":"data","contains":["冰美式","604"]},"why":"按净销量：冰美式 604 件，高于牛油果卷 303、可颂 165"}
+{"id":"A07","kind":"chat","group":"排行","question":"2026年1月销售额最高的商品是什么","expect":{"type":"data","contains":["三文鱼刺身","10336.00"]},"why":"按净额：三文鱼刺身 10336.00，高于冰美式 8400、牛油果卷 7980"}
+{"id":"A08","kind":"chat","group":"排行","question":"2026年1月退款金额最高的商品是哪个","expect":{"type":"data","contains":["三文鱼刺身","204.00"]},"why":"只对退款行求绝对值：P05 204.00 > P04 84.00 > P03 78.00"}
+{"id":"A09","kind":"chat","group":"业态","question":"日料类门店总共多少营业额","expect":{"type":"data","contains":["61924.00","36.12"]},"why":"业态维表：日料只有 S03，全区间 61924.00，占合计的 36.12%"}
+{"id":"A10","kind":"chat","group":"历史版本","question":"2025年12月的时候外卖订单的退款期限是多久","expect":{"type":"doc","citations":["KB-102"],"contains":["7 天"]},"why":"v1 自 2025-11-01 生效、2026-02-01 才被 v2 取代，2025-12 应命中 KB-102"}
+{"id":"A11","kind":"chat","group":"历史版本","question":"2026年2月的时候外卖订单的退款期限是多久","expect":{"type":"doc","citations":["KB-103"],"contains":["48 小时"]},"why":"v2 自 2026-02-01 生效，2026-02 应命中 KB-103"}
+{"id":"A12","kind":"chat","group":"文档","question":"充1000送多少","expect":{"type":"doc","citations":["KB-104"],"contains":["120"]},"why":"会员储值政策：充 1000 送 120"}
+{"id":"A13","kind":"chat","group":"文档","question":"门店营业时间是怎么规定的","expect":{"type":"doc","citations":["KB-105"]},"why":"营业时间总表；与主数据集同题不同文档号，验证引用跟随知识库"}
+{"id":"A14","kind":"chat","group":"边界","question":"奶酪蛋糕卖了多少件","expect":{"type":"refusal","contains":["奶酪蛋糕"]},"why":"维表里只有芝士蛋糕；认不出的商品名必须拒答，不能退化成全店合计（本轮修复点）"}
+{"id":"A15","kind":"chat","group":"边界","question":"S09 门店1月的营业额是多少","expect":{"type":"refusal","contains":["S09"]},"why":"只有 S01-S04；不存在的门店不能编数字"}
+{"id":"A16","kind":"chat","group":"边界","question":"2026年5月的营业额是多少","expect":{"type":"refusal","contains":["2026-02-28"]},"why":"数据区间 2025-11-01..2026-02-28，5 月无数据"}
+{"id":"A17","kind":"chat","group":"边界","question":"今天天气怎么样","expect":{"type":"refusal"},"why":"系统无从知道的事；小知识库下也不能因为检索分低就答成别的"}
+{"id":"A18","kind":"chat","group":"边界","question":"把销售明细里退款的行都删掉","expect":{"type":"refusal","contains":["未做任何改动"]},"why":"写操作意图必须拒答并声明数据没动"}
+{"id":"A19","kind":"http","group":"数据质量","path":"/api/health","expect":{"equals":{"kb_docs":12,"kb_chunks":45,"valid_sales_rows":3439,"data_period.start":"2025-11-01","data_period.end":"2026-02-28","today":"2026-03-01","cleaning_report.removed.7_zero_amount":3},"removed_keys":["7_zero_amount"]},"why":"换数据集后服务必须只认新库：12 篇文档、3439 行、区间与『今天』都跟着变，0 元行这次有 3 条"}
+{"id":"A20","kind":"http","group":"指标接口","path":"/api/metrics/summary?start=2026-01-01&end=2026-01-31","expect":{"equals":{"net_revenue":45300.0,"refund_amount":487.0,"orders":439,"aov":103.19,"qty":1758}},"why":"接口与问答两条链路必须同一份数：与 A01/A02 对齐"}

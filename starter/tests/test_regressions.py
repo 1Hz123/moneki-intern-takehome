@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from kbqa.answerer import Answerer
 from kbqa.cleaning import build_clean_db, clean_rows
 from kbqa.entities import Catalog
 from kbqa.index import build_index, content_key, load_index
@@ -15,6 +19,9 @@ from kbqa.retriever import Retriever
 from kbqa.service import Service
 from kbqa.tokenizer import tokenize
 from kbqa.tools import DataTools
+
+#: 仓库根目录：`starter/tests/` 往上两层。
+ROOT = Path(__file__).resolve().parents[2]
 
 _SOURCE_SCHEMA = """
 CREATE TABLE stores (store_id TEXT, store_name TEXT, category TEXT, district TEXT);
@@ -312,3 +319,70 @@ def test_top_products_sorts_by_qty_and_by_refund(tmp_path):
     assert by_refund[0]["product_id"] == "P01"
     assert by_refund[0]["refund_amount"] == 4.0
     assert by_refund[0]["refund_qty"] == 1
+
+
+# -- 9. 商品名认不出来时不能退化成“全店合计” ---------------------------------
+
+
+def test_unknown_product_name_is_refused_instead_of_totaled():
+    """“奶酪蛋糕卖了多少件”曾答成全店销量：数字是真的，问题答错了。"""
+    planner = _planner()
+
+    unknown = planner.plan("奶酪蛋糕卖了多少件")
+    assert unknown.intent == "refusal"
+    assert unknown.kind == "unknown_entity"
+    assert "奶酪蛋糕" in unknown.refusal
+
+    # 认得出的商品、泛称、时间说法都不能被这条误伤
+    assert planner.plan("豚骨拉面卖了多少件").intent != "refusal"
+    assert planner.plan("全部门店卖了多少件").intent != "refusal"
+    assert planner.plan("每天卖了多少件").intent != "refusal"
+    assert planner.plan("总营业额是多少").intent != "refusal"
+
+
+# -- 10. 拒答门槛不能写成绝对分数 --------------------------------------------
+
+
+def test_retrieval_gate_scales_with_corpus_size():
+    """186 个片段的知识库和 45 个片段的知识库，同一个问题的分数差一个量级。"""
+    from kbqa.answerer import RETRIEVAL_SOFT_RATIO
+    from kbqa.docfacts import DocFacts
+
+    big = build_index(ROOT / "knowledge_base")
+    small = build_index(ROOT / "knowledge_base_alt")
+
+    def gate_of(index):
+        return Answerer(
+            tools=None,
+            retriever=Retriever(index, date(2026, 9, 1)),
+            catalog=Catalog(),
+            today=date(2026, 9, 1),
+            data_period={"start": "2026-05-01", "end": "2026-08-31"},
+            facts=DocFacts(index),
+        ).retrieval_gate
+
+    assert gate_of(small) == pytest.approx(RETRIEVAL_SOFT_RATIO * small.max_idf)
+    assert gate_of(small) < gate_of(big)
+    # 旧实现写死 12.0；小语料里“发票怎么开”只有 7.3 分，正好落在门槛下面被卡死。
+    assert gate_of(small) < 7.29
+    # 大语料的新门槛也必须低于旧值 12.0，否则等于没改。
+    assert gate_of(big) < 12.0
+
+
+def test_second_dataset_answers_and_refuses_correctly(second_dataset):
+    """换一整套数据和知识库后，该答的答、认不出的拒——这是第二套数据集的存在意义。"""
+    invoice = second_dataset.chat(None, "发票怎么开")
+    assert invoice["answer_type"] == "doc", invoice["answer"]
+    assert any(
+        (c.get("doc_id") if isinstance(c, dict) else c) == "KB-107"
+        for c in invoice["citations"]
+    )
+
+    unknown = second_dataset.chat(None, "奶酪蛋糕卖了多少件")
+    assert unknown["answer_type"] == "refusal"
+    assert "奶酪蛋糕" in unknown["answer"]
+
+    # 同一条问题在第二套数据里必须给第二套的数，不能串到第一套
+    january = second_dataset.chat(None, "2026年1月全部门店的净营业额是多少")
+    assert "45300.00" in january["answer"]
+    assert "156241.00" not in january["answer"]

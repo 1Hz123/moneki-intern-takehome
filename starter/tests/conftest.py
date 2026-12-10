@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -57,3 +58,32 @@ def client(var_dir, monkeypatch):
 
     monkeypatch.setattr(retriever_module.Retriever, "search", fake_search)
     return TestClient(server.app)
+
+
+@pytest.fixture(scope="session")
+def second_dataset(tmp_path_factory):
+    """第二套数据集上的真实 Service：数据、知识库、清洗表全部独立。
+
+    用例要验证的正是“换一套数据以后还对不对”，所以这里不能 mock 检索。
+    """
+    from kbqa.config import Settings
+    from kbqa.service import Service
+
+    root = Path(__file__).resolve().parents[2]
+    base = tmp_path_factory.mktemp("alt")
+    return Service(
+        Settings(
+            data_dir=root / "data_alt",
+            kb_dir=root / "knowledge_base_alt",
+            var_dir=base / "var",
+            today=date(2026, 3, 1),
+            llm_base_url="",
+            llm_api_key="",
+            llm_model="",
+            llm_timeout=120.0,
+            chat_budget=150.0,
+            max_daily_days=3660,
+            # 索引缓存写到临时目录：绝不能碰仓库里那份 starter/.cache/index.json
+            index_file=base / "index.json",
+        )
+    )

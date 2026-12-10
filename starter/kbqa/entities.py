@@ -67,6 +67,25 @@ SALES_RANK_WORDS = ("卖得最好", "最畅销", "卖得最多", "销量最高",
 #: 问“名字/别名”本身时，别名词典才是答案。
 NAME_WORDS = ("别名", "叫法", "叫什么", "又叫", "是不是一个", "同一个", "写法", "学名", "全称")
 
+#: 指标词：出现在这些词前面的那一小段，往往就是“问的是哪个商品”。
+_SUBJECT_METRICS = (
+    "营业额", "销售额", "净额", "订单数", "客单价", "销量", "卖了多少", "卖了几", "退款金额",
+)
+#: 主语里的时间成分：抹掉它们之后剩下的才可能是商品名。
+_TIME_NOISE = re.compile(
+    r"\d{4}\s*年|\d{1,2}\s*月|\d{1,2}\s*[日号]|\d{1,2}\s*[:：]\s*\d{2}"
+    r"|今天|昨天|前天|明天|本周|这周|上周|下周|本月|这个月|上个月|下个月|当月"
+    r"|今年|去年|一季度|二季度|三季度|四季度|最近|目前|现在|同期|平时|每天|每日|日均|一天|各"
+)
+#: 这些是泛称，本来就不指向某个具体商品，不能因为认不出来就拒答。
+_GENERIC_SUBJECTS = (
+    "全部门店", "所有门店", "全部门", "各门店", "每家店", "门店", "全店", "店铺",
+    "商品", "产品", "东西", "整体", "合计", "总共", "一共", "全部", "累计", "总计",
+    "外卖", "堂食", "自提", "线上", "线下", "订单", "单量", "明细", "流水", "销售", "营业",
+)
+#: 问“规则/原因”的句子不算数据问题，主语认不出来也不该拒。
+QUERY_RULE_WORDS = ("怎么算", "怎么计算", "口径", "规定", "政策", "制度", "算法", "定义")
+
 #: 问的是“过去那一版”的规定：这时必须把已废止的文档放回检索范围。
 HISTORICAL_WORDS = (
     "旧口径", "老口径", "旧版", "老版", "上一版", "以前", "过去", "原来", "从前", "早先",
@@ -218,6 +237,44 @@ class Catalog:
                     if normalise(product["product_name"]) == normalise(canonical):
                         return product["product_id"], None
         return None, None
+
+    def unknown_metric_subject(self, text: str) -> str | None:
+        """问“某个东西卖了多少”时，那个东西是不是一个认不出来的商品名。
+
+        为什么需要这道检查：门店编号认不出来会明确拒答（`S99`），可商品名认不出来时
+        查询会退化成“不加过滤”，于是把**全店合计**当成这个商品的数字答出去。
+        “奶酪蛋糕卖了多少件”就是这样被答成 6697 件的——数字是真数字，但答错了问题。
+
+        做法：取指标词前面那一段主语，去掉时间词、泛称和已知实体，还剩得下一个词
+        就说明问的是个具体东西，而它不在维表里。
+        """
+        lowered = normalise(text)
+        position = -1
+        for word in _SUBJECT_METRICS:
+            found = lowered.find(word)
+            if found >= 0 and (position < 0 or found < position):
+                position = found
+        if position <= 0:
+            return None
+        prefix = lowered[:position]
+        # 主语通常是“X的/Y的”里最后一段；没有“的”就取整段。
+        for splitter in ("的", "在", "把", "对", "给", "，"):
+            if splitter in prefix:
+                prefix = prefix.rsplit(splitter, 1)[-1]
+        candidate = _TIME_NOISE.sub("", prefix)
+        candidate = re.sub(r"[^0-9a-z\u4e00-\u9fff]", "", candidate)
+        if len(candidate) < 2 or candidate in _GENERIC_SUBJECTS:
+            return None
+        if any(word in candidate for word in _GENERIC_SUBJECTS):
+            return None
+        if self.find_store(candidate)[0] or self.category_in(candidate):
+            return None
+        if self.find_product(candidate)[0]:
+            return None
+        # 只在“这句话讲的是数据”时才拒：带“怎么算/规定/为什么”的是问规则或问原因。
+        if has_any(lowered, QUERY_RULE_WORDS) or has_any(lowered, WHY_WORDS):
+            return None
+        return candidate
 
 
 def find_metric(text: str) -> str | None:

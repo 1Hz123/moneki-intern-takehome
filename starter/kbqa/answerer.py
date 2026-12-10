@@ -17,12 +17,19 @@ from .tokenizer import content_tokens, tokenize
 #: 拒答闸门。两个互补的信号：
 #: `vocab` —— 问题里的词有多少在整个知识库的词表里出现过（“工资”“下雨”一个都找不到）；
 #: `top_score` —— 检索最高分，衡量“有没有哪篇文档确实在谈这件事”。
-#: 阈值是拿几十句话试出来的，偏保守，宁可少答也不要硬答。
+#:
+#: 词表覆盖率的两道闸：低于硬闸说明问题里的词知识库里根本没有；
+#: 软闸配合检索分数一起看。覆盖率本身就是 0..1 的比例，和语料规模无关，不用归一。
 VOCAB_HARD_GATE = 0.25
 VOCAB_SOFT_GATE = 0.45
-RETRIEVAL_SOFT_GATE = 12.0
-#: 问得太泛时的反问阈值：检索连一个像样的命中都没有。
-CLARIFY_SCORE = 8.0
+#: 检索分数**不能写死绝对值**：BM25 的 IDF 是 log(1 + (N - df + 0.5) / (df + 0.5))，
+#: 同一句话在 186 个片段的知识库里能到 18 分，在 45 个片段的知识库里只有 7 分。
+#: 原先的 12.0 是在第一套知识库上试出来的，换一套小知识库就把“发票怎么开”这类
+#: 真有答案的问题全判成越界。改成按语料规模归一：门槛 = 比值 × 该语料的 max_idf。
+#: 1.35 是在两套知识库上同时标定的（见 DEBUG_LOG §12）。
+RETRIEVAL_SOFT_RATIO = 1.35
+#: 问得太泛时的反问阈值：同样按 max_idf 归一。
+CLARIFY_SCORE_RATIO = 1.35
 
 
 class Answerer(HybridAnswers):
@@ -41,6 +48,9 @@ class Answerer(HybridAnswers):
         self.today = today
         self.data_period = data_period
         self.facts = facts or DocFacts(retriever.index)
+        #: 检索门槛跟着知识库的规模走，见文件顶部 RETRIEVAL_SOFT_RATIO 的注释。
+        self.retrieval_gate = RETRIEVAL_SOFT_RATIO * retriever.index.max_idf
+        self.clarify_gate = CLARIFY_SCORE_RATIO * retriever.index.max_idf
 
     # -- 基础设施 ---------------------------------------------------------------
 
@@ -322,8 +332,11 @@ class Answerer(HybridAnswers):
         vocab = self.facts.vocab_coverage(plan.slots.get("clean_question") or plan.standalone)
         if vocab < VOCAB_HARD_GATE:
             return f"问题里的关键词在知识库里一个都找不到（词表覆盖率 {vocab:.2f}）"
-        if vocab < VOCAB_SOFT_GATE and top_score < RETRIEVAL_SOFT_GATE:
-            return f"词表覆盖率 {vocab:.2f}、检索最高分 {top_score:.1f} 都偏低（最佳句子覆盖率 {confidence:.2f}）"
+        if vocab < VOCAB_SOFT_GATE and top_score < self.retrieval_gate:
+            return (
+                f"词表覆盖率 {vocab:.2f}、检索最高分 {top_score:.1f}"
+                f"（门槛 {self.retrieval_gate:.1f}）都偏低（最佳句子覆盖率 {confidence:.2f}）"
+            )
         return None
 
     def _answer_doc(self, plan: Plan, trace=None) -> Answer:
@@ -338,7 +351,7 @@ class Answerer(HybridAnswers):
                 answer_type="refusal",
                 notes=[reason or "没有可以逐字引用的原文"],
             )
-        if plan.slots.get("underspecified") and top_score < CLARIFY_SCORE:
+        if plan.slots.get("underspecified") and top_score < self.clarify_gate:
             # 问得太泛、检索也没有明显命中：宁可反问，也不要拿一段不相干的原文充数。
             return Answer(
                 answer="这个问题我没抓住重点：是想查某段时间的经营数字，还是想看某条规定？"

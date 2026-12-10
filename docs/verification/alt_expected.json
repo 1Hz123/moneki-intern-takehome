@@ -1,0 +1,913 @@
+{
+  "period": {
+    "start": "2025-11-01",
+    "end": "2026-02-28",
+    "today": "2026-03-01"
+  },
+  "cleaning": {
+    "raw_rows": 3451,
+    "kept_rows": 3439,
+    "kept_sales_rows": 3388,
+    "kept_refund_rows": 51,
+    "removed": {
+      "1_unparseable_date": 2,
+      "2_empty_amount": 2,
+      "3_qty_le_zero": 2,
+      "4_store_not_in_stores": 1,
+      "5_product_not_in_products": 1,
+      "6_duplicate_row": 1,
+      "7_zero_amount": 3,
+      "note_unparseable_amount": 1
+    }
+  },
+  "months": {
+    "2025-11": {
+      "net_revenue": 42664.0,
+      "refund_amount": 383.0,
+      "orders": 406,
+      "aov": 105.08,
+      "qty": 1644
+    },
+    "2025-12": {
+      "net_revenue": 44754.0,
+      "refund_amount": 261.0,
+      "orders": 452,
+      "aov": 99.01,
+      "qty": 1793
+    },
+    "2026-01": {
+      "net_revenue": 45300.0,
+      "refund_amount": 487.0,
+      "orders": 439,
+      "aov": 103.19,
+      "qty": 1758
+    },
+    "2026-02": {
+      "net_revenue": 38737.0,
+      "refund_amount": 257.0,
+      "orders": 377,
+      "aov": 102.75,
+      "qty": 1502
+    }
+  },
+  "stores": {
+    "2025-11": {
+      "S01": {
+        "net_revenue": 11114.0,
+        "refund_amount": 109.0,
+        "orders": 96,
+        "aov": 115.77,
+        "qty": 423
+      },
+      "S02": {
+        "net_revenue": 9553.0,
+        "refund_amount": 71.0,
+        "orders": 104,
+        "aov": 91.86,
+        "qty": 408
+      },
+      "S03": {
+        "net_revenue": 15144.0,
+        "refund_amount": 154.0,
+        "orders": 101,
+        "aov": 149.94,
+        "qty": 396
+      },
+      "S04": {
+        "net_revenue": 6853.0,
+        "refund_amount": 49.0,
+        "orders": 105,
+        "aov": 65.27,
+        "qty": 417
+      }
+    },
+    "2025-12": {
+      "S01": {
+        "net_revenue": 10582.0,
+        "refund_amount": 75.0,
+        "orders": 110,
+        "aov": 96.2,
+        "qty": 410
+      },
+      "S02": {
+        "net_revenue": 10846.0,
+        "refund_amount": 26.0,
+        "orders": 109,
+        "aov": 99.5,
+        "qty": 467
+      },
+      "S03": {
+        "net_revenue": 15289.0,
+        "refund_amount": 124.0,
+        "orders": 113,
+        "aov": 135.3,
+        "qty": 420
+      },
+      "S04": {
+        "net_revenue": 8037.0,
+        "refund_amount": 36.0,
+        "orders": 120,
+        "aov": 66.98,
+        "qty": 496
+      }
+    },
+    "2026-01": {
+      "S01": {
+        "net_revenue": 11234.0,
+        "refund_amount": 45.0,
+        "orders": 108,
+        "aov": 104.02,
+        "qty": 431
+      },
+      "S02": {
+        "net_revenue": 10654.0,
+        "refund_amount": 93.0,
+        "orders": 115,
+        "aov": 92.64,
+        "qty": 459
+      },
+      "S03": {
+        "net_revenue": 16025.0,
+        "refund_amount": 288.0,
+        "orders": 107,
+        "aov": 149.77,
+        "qty": 416
+      },
+      "S04": {
+        "net_revenue": 7387.0,
+        "refund_amount": 61.0,
+        "orders": 109,
+        "aov": 67.77,
+        "qty": 452
+      }
+    },
+    "2026-02": {
+      "S01": {
+        "net_revenue": 8105.0,
+        "refund_amount": 47.0,
+        "orders": 81,
+        "aov": 100.06,
+        "qty": 321
+      },
+      "S02": {
+        "net_revenue": 9190.0,
+        "refund_amount": 28.0,
+        "orders": 99,
+        "aov": 92.83,
+        "qty": 399
+      },
+      "S03": {
+        "net_revenue": 15466.0,
+        "refund_amount": 111.0,
+        "orders": 99,
+        "aov": 156.22,
+        "qty": 416
+      },
+      "S04": {
+        "net_revenue": 5976.0,
+        "refund_amount": 71.0,
+        "orders": 98,
+        "aov": 60.98,
+        "qty": 366
+      }
+    }
+  },
+  "products": {
+    "2025-11": [
+      {
+        "product_id": "P05",
+        "net_revenue": 9724.0,
+        "refund_amount": 68.0,
+        "qty": 143,
+        "orders": 72
+      },
+      {
+        "product_id": "P07",
+        "net_revenue": 7740.0,
+        "refund_amount": 75.0,
+        "qty": 516,
+        "orders": 263
+      },
+      {
+        "product_id": "P04",
+        "net_revenue": 7364.0,
+        "refund_amount": 112.0,
+        "qty": 263,
+        "orders": 133
+      },
+      {
+        "product_id": "P02",
+        "net_revenue": 4710.0,
+        "refund_amount": 30.0,
+        "qty": 157,
+        "orders": 68
+      },
+      {
+        "product_id": "P01",
+        "net_revenue": 4544.0,
+        "refund_amount": 64.0,
+        "qty": 142,
+        "orders": 71
+      },
+      {
+        "product_id": "P03",
+        "net_revenue": 3874.0,
+        "refund_amount": 0.0,
+        "qty": 149,
+        "orders": 70
+      },
+      {
+        "product_id": "P08",
+        "net_revenue": 3124.0,
+        "refund_amount": 22.0,
+        "qty": 142,
+        "orders": 70
+      },
+      {
+        "product_id": "P06",
+        "net_revenue": 1584.0,
+        "refund_amount": 12.0,
+        "qty": 132,
+        "orders": 69
+      }
+    ],
+    "2025-12": [
+      {
+        "product_id": "P05",
+        "net_revenue": 9248.0,
+        "refund_amount": 68.0,
+        "qty": 136,
+        "orders": 70
+      },
+      {
+        "product_id": "P07",
+        "net_revenue": 9060.0,
+        "refund_amount": 15.0,
+        "qty": 604,
+        "orders": 311
+      },
+      {
+        "product_id": "P04",
+        "net_revenue": 8484.0,
+        "refund_amount": 56.0,
+        "qty": 303,
+        "orders": 149
+      },
+      {
+        "product_id": "P01",
+        "net_revenue": 4672.0,
+        "refund_amount": 0.0,
+        "qty": 146,
+        "orders": 72
+      },
+      {
+        "product_id": "P03",
+        "net_revenue": 3978.0,
+        "refund_amount": 26.0,
+        "qty": 153,
+        "orders": 77
+      },
+      {
+        "product_id": "P02",
+        "net_revenue": 3900.0,
+        "refund_amount": 60.0,
+        "qty": 130,
+        "orders": 69
+      },
+      {
+        "product_id": "P08",
+        "net_revenue": 3432.0,
+        "refund_amount": 0.0,
+        "qty": 156,
+        "orders": 80
+      },
+      {
+        "product_id": "P06",
+        "net_revenue": 1980.0,
+        "refund_amount": 36.0,
+        "qty": 165,
+        "orders": 84
+      }
+    ],
+    "2026-01": [
+      {
+        "product_id": "P05",
+        "net_revenue": 10336.0,
+        "refund_amount": 204.0,
+        "qty": 152,
+        "orders": 75
+      },
+      {
+        "product_id": "P07",
+        "net_revenue": 8400.0,
+        "refund_amount": 45.0,
+        "qty": 560,
+        "orders": 286
+      },
+      {
+        "product_id": "P04",
+        "net_revenue": 7980.0,
+        "refund_amount": 84.0,
+        "qty": 285,
+        "orders": 153
+      },
+      {
+        "product_id": "P01",
+        "net_revenue": 5024.0,
+        "refund_amount": 0.0,
+        "qty": 157,
+        "orders": 71
+      },
+      {
+        "product_id": "P03",
+        "net_revenue": 4238.0,
+        "refund_amount": 78.0,
+        "qty": 163,
+        "orders": 83
+      },
+      {
+        "product_id": "P02",
+        "net_revenue": 4200.0,
+        "refund_amount": 30.0,
+        "qty": 140,
+        "orders": 68
+      },
+      {
+        "product_id": "P08",
+        "net_revenue": 3322.0,
+        "refund_amount": 22.0,
+        "qty": 151,
+        "orders": 79
+      },
+      {
+        "product_id": "P06",
+        "net_revenue": 1800.0,
+        "refund_amount": 24.0,
+        "qty": 150,
+        "orders": 77
+      }
+    ],
+    "2026-02": [
+      {
+        "product_id": "P05",
+        "net_revenue": 9452.0,
+        "refund_amount": 68.0,
+        "qty": 139,
+        "orders": 74
+      },
+      {
+        "product_id": "P07",
+        "net_revenue": 7455.0,
+        "refund_amount": 45.0,
+        "qty": 497,
+        "orders": 253
+      },
+      {
+        "product_id": "P04",
+        "net_revenue": 7448.0,
+        "refund_amount": 56.0,
+        "qty": 266,
+        "orders": 134
+      },
+      {
+        "product_id": "P03",
+        "net_revenue": 3796.0,
+        "refund_amount": 0.0,
+        "qty": 146,
+        "orders": 72
+      },
+      {
+        "product_id": "P01",
+        "net_revenue": 3200.0,
+        "refund_amount": 32.0,
+        "qty": 100,
+        "orders": 53
+      },
+      {
+        "product_id": "P02",
+        "net_revenue": 3180.0,
+        "refund_amount": 0.0,
+        "qty": 106,
+        "orders": 55
+      },
+      {
+        "product_id": "P08",
+        "net_revenue": 2706.0,
+        "refund_amount": 44.0,
+        "qty": 123,
+        "orders": 67
+      },
+      {
+        "product_id": "P06",
+        "net_revenue": 1500.0,
+        "refund_amount": 12.0,
+        "qty": 125,
+        "orders": 60
+      }
+    ]
+  },
+  "categories": {
+    "拉面": {
+      "net_revenue": 41035.0,
+      "orders": 395,
+      "share": 23.93
+    },
+    "日料": {
+      "net_revenue": 61924.0,
+      "orders": 420,
+      "share": 36.12
+    },
+    "烘焙": {
+      "net_revenue": 28253.0,
+      "orders": 432,
+      "share": 16.48
+    },
+    "轻食": {
+      "net_revenue": 40243.0,
+      "orders": 427,
+      "share": 23.47
+    }
+  },
+  "daily": {
+    "2025-11-01": {
+      "net_revenue": 1649.0,
+      "orders": 13
+    },
+    "2025-11-02": {
+      "net_revenue": 1028.0,
+      "orders": 11
+    },
+    "2025-11-03": {
+      "net_revenue": 1106.0,
+      "orders": 11
+    },
+    "2025-11-04": {
+      "net_revenue": 1162.0,
+      "orders": 14
+    },
+    "2025-11-05": {
+      "net_revenue": 918.0,
+      "orders": 13
+    },
+    "2025-11-06": {
+      "net_revenue": 2108.0,
+      "orders": 18
+    },
+    "2025-11-07": {
+      "net_revenue": 1497.0,
+      "orders": 13
+    },
+    "2025-11-08": {
+      "net_revenue": 1751.0,
+      "orders": 15
+    },
+    "2025-11-09": {
+      "net_revenue": 1474.0,
+      "orders": 14
+    },
+    "2025-11-10": {
+      "net_revenue": 993.0,
+      "orders": 10
+    },
+    "2025-11-11": {
+      "net_revenue": 1580.0,
+      "orders": 15
+    },
+    "2025-11-12": {
+      "net_revenue": 1435.0,
+      "orders": 12
+    },
+    "2025-11-13": {
+      "net_revenue": 1980.0,
+      "orders": 16
+    },
+    "2025-11-14": {
+      "net_revenue": 1362.0,
+      "orders": 14
+    },
+    "2025-11-15": {
+      "net_revenue": 813.0,
+      "orders": 11
+    },
+    "2025-11-16": {
+      "net_revenue": 1878.0,
+      "orders": 15
+    },
+    "2025-11-17": {
+      "net_revenue": 1730.0,
+      "orders": 18
+    },
+    "2025-11-18": {
+      "net_revenue": 1502.0,
+      "orders": 15
+    },
+    "2025-11-19": {
+      "net_revenue": 1394.0,
+      "orders": 12
+    },
+    "2025-11-20": {
+      "net_revenue": 1899.0,
+      "orders": 15
+    },
+    "2025-11-21": {
+      "net_revenue": 1638.0,
+      "orders": 16
+    },
+    "2025-11-22": {
+      "net_revenue": 1784.0,
+      "orders": 15
+    },
+    "2025-11-23": {
+      "net_revenue": 1036.0,
+      "orders": 14
+    },
+    "2025-11-24": {
+      "net_revenue": 1463.0,
+      "orders": 13
+    },
+    "2025-11-25": {
+      "net_revenue": 1004.0,
+      "orders": 13
+    },
+    "2025-11-26": {
+      "net_revenue": 667.0,
+      "orders": 9
+    },
+    "2025-11-27": {
+      "net_revenue": 1489.0,
+      "orders": 13
+    },
+    "2025-11-28": {
+      "net_revenue": 1293.0,
+      "orders": 10
+    },
+    "2025-11-29": {
+      "net_revenue": 1788.0,
+      "orders": 15
+    },
+    "2025-11-30": {
+      "net_revenue": 1243.0,
+      "orders": 13
+    },
+    "2025-12-01": {
+      "net_revenue": 1209.0,
+      "orders": 13
+    },
+    "2025-12-02": {
+      "net_revenue": 1584.0,
+      "orders": 15
+    },
+    "2025-12-03": {
+      "net_revenue": 1821.0,
+      "orders": 14
+    },
+    "2025-12-04": {
+      "net_revenue": 1393.0,
+      "orders": 15
+    },
+    "2025-12-05": {
+      "net_revenue": 1699.0,
+      "orders": 14
+    },
+    "2025-12-06": {
+      "net_revenue": 1821.0,
+      "orders": 17
+    },
+    "2025-12-07": {
+      "net_revenue": 1325.0,
+      "orders": 12
+    },
+    "2025-12-08": {
+      "net_revenue": 1301.0,
+      "orders": 15
+    },
+    "2025-12-09": {
+      "net_revenue": 1499.0,
+      "orders": 17
+    },
+    "2025-12-10": {
+      "net_revenue": 1198.0,
+      "orders": 16
+    },
+    "2025-12-11": {
+      "net_revenue": 712.0,
+      "orders": 10
+    },
+    "2025-12-12": {
+      "net_revenue": 1514.0,
+      "orders": 16
+    },
+    "2025-12-13": {
+      "net_revenue": 1870.0,
+      "orders": 18
+    },
+    "2025-12-14": {
+      "net_revenue": 1130.0,
+      "orders": 15
+    },
+    "2025-12-15": {
+      "net_revenue": 1517.0,
+      "orders": 16
+    },
+    "2025-12-16": {
+      "net_revenue": 1990.0,
+      "orders": 18
+    },
+    "2025-12-17": {
+      "net_revenue": 1352.0,
+      "orders": 13
+    },
+    "2025-12-18": {
+      "net_revenue": 1100.0,
+      "orders": 16
+    },
+    "2025-12-19": {
+      "net_revenue": 1842.0,
+      "orders": 15
+    },
+    "2025-12-20": {
+      "net_revenue": 1739.0,
+      "orders": 15
+    },
+    "2025-12-21": {
+      "net_revenue": 1242.0,
+      "orders": 13
+    },
+    "2025-12-22": {
+      "net_revenue": 1417.0,
+      "orders": 10
+    },
+    "2025-12-23": {
+      "net_revenue": 1625.0,
+      "orders": 13
+    },
+    "2025-12-24": {
+      "net_revenue": 1057.0,
+      "orders": 11
+    },
+    "2025-12-25": {
+      "net_revenue": 1378.0,
+      "orders": 11
+    },
+    "2025-12-26": {
+      "net_revenue": 1274.0,
+      "orders": 13
+    },
+    "2025-12-27": {
+      "net_revenue": 1955.0,
+      "orders": 19
+    },
+    "2025-12-28": {
+      "net_revenue": 1255.0,
+      "orders": 16
+    },
+    "2025-12-29": {
+      "net_revenue": 1140.0,
+      "orders": 15
+    },
+    "2025-12-30": {
+      "net_revenue": 1641.0,
+      "orders": 18
+    },
+    "2025-12-31": {
+      "net_revenue": 1154.0,
+      "orders": 13
+    },
+    "2026-01-01": {
+      "net_revenue": 992.0,
+      "orders": 11
+    },
+    "2026-01-02": {
+      "net_revenue": 1332.0,
+      "orders": 15
+    },
+    "2026-01-03": {
+      "net_revenue": 1427.0,
+      "orders": 16
+    },
+    "2026-01-04": {
+      "net_revenue": 1227.0,
+      "orders": 15
+    },
+    "2026-01-05": {
+      "net_revenue": 1330.0,
+      "orders": 12
+    },
+    "2026-01-06": {
+      "net_revenue": 1451.0,
+      "orders": 13
+    },
+    "2026-01-07": {
+      "net_revenue": 2019.0,
+      "orders": 19
+    },
+    "2026-01-08": {
+      "net_revenue": 1946.0,
+      "orders": 15
+    },
+    "2026-01-09": {
+      "net_revenue": 2010.0,
+      "orders": 19
+    },
+    "2026-01-10": {
+      "net_revenue": 1174.0,
+      "orders": 11
+    },
+    "2026-01-11": {
+      "net_revenue": 1257.0,
+      "orders": 13
+    },
+    "2026-01-12": {
+      "net_revenue": 1776.0,
+      "orders": 16
+    },
+    "2026-01-13": {
+      "net_revenue": 2168.0,
+      "orders": 17
+    },
+    "2026-01-14": {
+      "net_revenue": 1515.0,
+      "orders": 12
+    },
+    "2026-01-15": {
+      "net_revenue": 1334.0,
+      "orders": 15
+    },
+    "2026-01-16": {
+      "net_revenue": 1026.0,
+      "orders": 11
+    },
+    "2026-01-17": {
+      "net_revenue": 1317.0,
+      "orders": 12
+    },
+    "2026-01-18": {
+      "net_revenue": 1444.0,
+      "orders": 14
+    },
+    "2026-01-19": {
+      "net_revenue": 1542.0,
+      "orders": 14
+    },
+    "2026-01-20": {
+      "net_revenue": 1325.0,
+      "orders": 13
+    },
+    "2026-01-21": {
+      "net_revenue": 1594.0,
+      "orders": 13
+    },
+    "2026-01-22": {
+      "net_revenue": 1544.0,
+      "orders": 15
+    },
+    "2026-01-23": {
+      "net_revenue": 1128.0,
+      "orders": 11
+    },
+    "2026-01-24": {
+      "net_revenue": 1184.0,
+      "orders": 15
+    },
+    "2026-01-25": {
+      "net_revenue": 1218.0,
+      "orders": 14
+    },
+    "2026-01-26": {
+      "net_revenue": 1335.0,
+      "orders": 14
+    },
+    "2026-01-27": {
+      "net_revenue": 1478.0,
+      "orders": 14
+    },
+    "2026-01-28": {
+      "net_revenue": 1284.0,
+      "orders": 13
+    },
+    "2026-01-29": {
+      "net_revenue": 1535.0,
+      "orders": 19
+    },
+    "2026-01-30": {
+      "net_revenue": 1697.0,
+      "orders": 15
+    },
+    "2026-01-31": {
+      "net_revenue": 1691.0,
+      "orders": 13
+    },
+    "2026-02-01": {
+      "net_revenue": 788.0,
+      "orders": 9
+    },
+    "2026-02-02": {
+      "net_revenue": 1643.0,
+      "orders": 15
+    },
+    "2026-02-03": {
+      "net_revenue": 1437.0,
+      "orders": 12
+    },
+    "2026-02-04": {
+      "net_revenue": 1563.0,
+      "orders": 16
+    },
+    "2026-02-05": {
+      "net_revenue": 1126.0,
+      "orders": 13
+    },
+    "2026-02-06": {
+      "net_revenue": 1136.0,
+      "orders": 12
+    },
+    "2026-02-07": {
+      "net_revenue": 1466.0,
+      "orders": 15
+    },
+    "2026-02-08": {
+      "net_revenue": 1396.0,
+      "orders": 14
+    },
+    "2026-02-09": {
+      "net_revenue": 1443.0,
+      "orders": 13
+    },
+    "2026-02-10": {
+      "net_revenue": 1310.0,
+      "orders": 14
+    },
+    "2026-02-11": {
+      "net_revenue": 1892.0,
+      "orders": 16
+    },
+    "2026-02-12": {
+      "net_revenue": 1939.0,
+      "orders": 16
+    },
+    "2026-02-13": {
+      "net_revenue": 1301.0,
+      "orders": 12
+    },
+    "2026-02-14": {
+      "net_revenue": 1646.0,
+      "orders": 13
+    },
+    "2026-02-15": {
+      "net_revenue": 1875.0,
+      "orders": 18
+    },
+    "2026-02-16": {
+      "net_revenue": 1189.0,
+      "orders": 11
+    },
+    "2026-02-17": {
+      "net_revenue": 1702.0,
+      "orders": 15
+    },
+    "2026-02-18": {
+      "net_revenue": 1281.0,
+      "orders": 10
+    },
+    "2026-02-19": {
+      "net_revenue": 1173.0,
+      "orders": 13
+    },
+    "2026-02-20": {
+      "net_revenue": 1550.0,
+      "orders": 12
+    },
+    "2026-02-21": {
+      "net_revenue": 1351.0,
+      "orders": 17
+    },
+    "2026-02-22": {
+      "net_revenue": 1103.0,
+      "orders": 14
+    },
+    "2026-02-23": {
+      "net_revenue": 1462.0,
+      "orders": 13
+    },
+    "2026-02-24": {
+      "net_revenue": 1806.0,
+      "orders": 15
+    },
+    "2026-02-25": {
+      "net_revenue": 882.0,
+      "orders": 14
+    },
+    "2026-02-26": {
+      "net_revenue": 699.0,
+      "orders": 12
+    },
+    "2026-02-27": {
+      "net_revenue": 1258.0,
+      "orders": 11
+    },
+    "2026-02-28": {
+      "net_revenue": 1320.0,
+      "orders": 12
+    }
+  }
+}

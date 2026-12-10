@@ -140,6 +140,19 @@ class Planner:
             plan.refusal = f"商品表里没有 {unknown_product} 这个商品编号。"
             return plan
 
+        # 商品名认不出来时不能静默退化成“全店合计”：那会把正确的数字答给错误的问题。
+        # 只在没有任何门店/商品/业态过滤时才检查，问规则、问原因的句子不在此列。
+        if not plan.store_id and not plan.product_id and not self.catalog.category_in(standalone):
+            subject = self.catalog.unknown_metric_subject(standalone)
+            if subject:
+                plan.intent = "refusal"
+                plan.kind = "unknown_entity"
+                plan.refusal = "商品表里没有「{}」这个商品，现有商品是 {}。".format(
+                    subject,
+                    "、".join(p["product_name"] for p in self.catalog.products),
+                )
+                return plan
+
         self._fill_measure(plan, spec, inherited)
         if plan.slots.get("needs_month"):
             plan.intent, plan.kind = "clarify", "need_month"
