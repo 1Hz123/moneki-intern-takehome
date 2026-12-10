@@ -34,6 +34,8 @@ class Plan:
     year: int | None = None
     store_id: str | None = None
     product_id: str | None = None
+    category: str | None = None
+    rank_by: str = "net_revenue"
     metric: str = "net_revenue"
     needs_data: bool = False
     needs_docs: bool = False
@@ -54,6 +56,8 @@ class Plan:
             "year": self.year,
             "store_id": self.store_id,
             "product_id": self.product_id,
+            "category": self.category,
+            "rank_by": self.rank_by,
             "metric": self.metric,
             "needs_data": self.needs_data,
             "needs_docs": self.needs_docs,
@@ -81,7 +85,14 @@ class Planner:
         standalone, inherited = self.followups.resolve(question, history or [])
         plan = Plan(question=question, standalone=standalone, search_query=standalone)
         history = history or []
-        if not history and E.looks_like_follow_up(question) and len(question.strip()) <= 12:
+        if (
+            not history
+            and E.looks_like_follow_up(question)
+            and len(question.strip()) <= 12
+            # “今天天气怎么样”结尾像追问，但主语是本系统管不到的事：先让它去越界判断，
+            # 否则会被反问“你说的是哪件事”，等于把拒答变成了装糊涂。
+            and not E.has_any(E.head_clause(question), E.CANNOT_KNOW)
+        ):
             plan.intent, plan.kind = "clarify", "need_context"
             plan.refusal = "这句像是追问，但这个会话里没有上文。请把问题补完整，例如“7 月的净营业额是多少”。"
             return plan
@@ -211,12 +222,16 @@ class Planner:
         asks_business = E.has_any(text, E.BUSINESS_WORDS)
         abnormal = E.is_abnormal(text)
         has_subject = bool(plan.store_id or plan.product_id or plan.slots.get("time_explicit"))
+        # “全部门店多少”要的是合计，不能当成分店明细；“轻食类门店多少”要按业态汇总。
+        asks_total = E.wants_total(text)
+        own_category = self.catalog.category_in(text)
         # 只有问句里真的点到了数据库能算的东西，才允许走取数路线。
         may_query = bool(
             explicit_metric
             or asks_payment
             or E.has_any(text, E.SALES_RANK_WORDS)
             or (asks_business and plan.slots.get("time_scoped"))
+            or (own_category is not None and (asks_total or explicit_metric))
         )
         compares = len(windows) > 1 and E.has_any(text, E.TREND_WORDS)
         if asks_target:
@@ -241,12 +256,19 @@ class Planner:
             plan.kind, plan.intent = "compare", "data"
         elif asks_payment:
             plan.kind, plan.intent = "payment", "data"
-        elif asks_rank and E.has_any(text, E.CATEGORY_WORDS):
+        elif (asks_rank and E.has_any(text, E.CATEGORY_WORDS)) or (
+            own_category and not plan.store_id and not plan.product_id
+        ):
+            # “哪个品类最高”给全部业态排行；“轻食类门店总共多少”只给那一个业态。
+            plan.category = own_category
             plan.kind, plan.intent = "category", "data"
-        elif E.has_any(text, E.STORE_WORDS) and not plan.store_id:
+        elif E.has_any(text, E.STORE_WORDS) and not plan.store_id and (not asks_total or asks_rank):
             # “各门店 7 月营业额分别是多少”没有排名词，但要的就是分店明细。
+            # “全部门店净营业额是多少”反过来，是合计，落到下面的 summary。
             plan.kind, plan.intent = "by_store", "data"
         elif asks_rank:
+            # 排行按哪个维度：销量最高、退款最多、还是净营业额最高。
+            plan.rank_by = E.rank_dimension(text)
             plan.kind, plan.intent = "top_products", "data"
         elif E.has_any(text, E.DAILY_WORDS):
             plan.kind, plan.intent = "daily", "data"

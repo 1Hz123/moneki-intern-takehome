@@ -265,15 +265,24 @@ class Answerer(HybridAnswers):
             text = render.describe_payment(result, scope, focus)
         elif plan.kind == "top_products":
             result = self._call(
-                evidence, "top_products", start=start, end=end, store_id=plan.store_id, limit=10
+                evidence,
+                "top_products",
+                start=start,
+                end=end,
+                store_id=plan.store_id,
+                limit=10,
+                sort=plan.rank_by,
             )
-            text = render.describe_top(result, scope)
+            text = render.describe_top(result, scope, rank_by=plan.rank_by)
         elif plan.kind == "by_store":
             result = self._call(evidence, "by_store", start=start, end=end, product_id=plan.product_id)
             text = render.describe_by_store(result, scope)
         elif plan.kind == "category":
             result = self._call(evidence, "by_store_category", start=start, end=end)
-            text = render.describe_category(result, scope)
+            if plan.category:
+                text = render.describe_category_one(result, plan.category, scope)
+            else:
+                text = render.describe_category(result, scope)
         elif plan.kind == "daily":
             result = self._call(
                 evidence,

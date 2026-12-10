@@ -21,6 +21,10 @@ PAYMENT_WORDS = ("支付方式", "支付占比", "现金", "微信", "支付宝"
 RANK_WORDS = ("最高", "最多", "最好", "第一", "top", "排名", "最畅销", "卖得最好", "最低", "最少")
 CATEGORY_WORDS = ("品类", "类别", "分类", "什么类型的店", "哪类")
 STORE_WORDS = ("门店", "哪家店", "哪个店", "各店", "每家店", "分店")
+#: “全部门店”是限定语，要的是合计；“各门店/每家店”才是分店明细，两者正相反。
+AGGREGATE_WORDS = ("全部", "所有", "整体", "合计", "总共", "一共", "总计", "加总", "全店")
+#: 分店明细的说法：和合计词同时出现时，按明细处理（“各门店合计多少”先给明细）。
+_DETAIL_WORDS = ("各店", "各门店", "每家店", "每个店", "分别", "各自", "单店")
 PRODUCT_RANK_WORDS = ("商品", "产品", "单品", "菜品")
 #: “为什么”的各种说法。与问句焦点用同一张表，免得两处不一致。
 WHY_WORDS = (
@@ -145,6 +149,24 @@ class Catalog:
                 return product["unit_price"]
         return None
 
+    def categories(self) -> list[str]:
+        """维表里出现过的门店业态，按首次出现顺序。"""
+        seen: list[str] = []
+        for store in self.stores:
+            name = store.get("category")
+            if name and name not in seen:
+                seen.append(name)
+        return seen
+
+    def category_in(self, text: str) -> str | None:
+        """句子里点到了哪个业态就返回哪个。认的是维表里的值，不另写词表。"""
+        lowered = normalise(text)
+        for name in sorted(self.categories(), key=len, reverse=True):
+            key = normalise(name)
+            if key and key in lowered:
+                return name
+        return None
+
     # -- 解析 -------------------------------------------------------------------
 
     def find_store(self, text: str) -> tuple[str | None, str | None]:
@@ -202,6 +224,22 @@ def find_metric(text: str) -> str | None:
 def has_any(text: str, words) -> bool:
     lowered = normalise(text)
     return any(normalise(word) in lowered for word in words)
+
+
+def wants_total(text: str) -> bool:
+    """问的是“合起来多少”吗。“各门店/每家店”这类明细说法优先，不算合计。"""
+    if has_any(text, _DETAIL_WORDS):
+        return False
+    return has_any(text, AGGREGATE_WORDS)
+
+
+def rank_dimension(text: str) -> str:
+    """排行题按哪个指标排：退款额、销量，还是净营业额。"""
+    if has_any(text, ("退款", "退了", "退货", "退单")):
+        return "refund_amount"
+    if has_any(text, SALES_RANK_WORDS) or has_any(text, ("销量", "卖出", "售出", "销售数量")):
+        return "qty"
+    return "net_revenue"
 
 
 def is_destructive(text: str) -> bool:

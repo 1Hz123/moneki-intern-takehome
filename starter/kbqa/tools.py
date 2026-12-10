@@ -7,7 +7,7 @@ import threading
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from .cleaning import open_readonly
 
@@ -176,16 +176,24 @@ class DataTools:
             "payments": payments,
         }
 
-    def top_products(self, start: str, end: str, store_id=None, limit: int = 10) -> dict:
+    #: 排行维度 -> SELECT 里的列号。只允许这三档，不接受外部拼 SQL。
+    TOP_ORDER: ClassVar[dict[str, int]] = {"net_revenue": 4, "qty": 6, "refund_amount": 7}
+
+    def top_products(
+        self, start: str, end: str, store_id=None, limit: int = 10, sort: str = "net_revenue"
+    ) -> dict:
         where, params = self._where(start, end, store_id)
+        order = self.TOP_ORDER.get(sort, self.TOP_ORDER["net_revenue"])
         rows = self.conn.execute(
             f"""
             SELECT s.product_id, p.product_name, p.product_category,
                    COALESCE(SUM(s.amount_cents), 0),
                    COUNT(DISTINCT CASE WHEN s.is_refund=0 THEN s.order_id END),
-                   COALESCE(SUM(CASE WHEN s.is_refund=0 THEN s.qty ELSE -s.qty END), 0)
+                   COALESCE(SUM(CASE WHEN s.is_refund=0 THEN s.qty ELSE -s.qty END), 0),
+                   COALESCE(SUM(CASE WHEN s.is_refund=1 THEN -s.amount_cents ELSE 0 END), 0),
+                   COALESCE(SUM(CASE WHEN s.is_refund=1 THEN s.qty ELSE 0 END), 0)
             FROM sales_clean s LEFT JOIN products p ON p.product_id = s.product_id
-            WHERE {where} GROUP BY s.product_id ORDER BY 4 DESC
+            WHERE {where} GROUP BY s.product_id ORDER BY {order} DESC
             """,
             params,
         ).fetchall()
@@ -197,10 +205,18 @@ class DataTools:
                 "net_revenue": yuan(int(r[3])),
                 "orders": int(r[4]),
                 "qty": int(r[5]),
+                "refund_amount": yuan(int(r[6])),
+                "refund_qty": int(r[7]),
             }
             for r in rows
         ]
-        return {"start": start, "end": end, "store_id": store_id, "products": items[: max(1, limit)]}
+        return {
+            "start": start,
+            "end": end,
+            "store_id": store_id,
+            "sort": sort,
+            "products": items[: max(1, limit)],
+        }
 
     def by_store(self, start: str, end: str, product_id=None) -> dict:
         stores = []

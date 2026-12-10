@@ -98,15 +98,49 @@ def describe_payment(result: dict, scope: str, focus: str = "") -> str:
     return "{} 共 {} 单，其中{}。".format(scope, count(result.get("total_orders")), "；".join(pieces))
 
 
-def describe_top(result: dict, scope: str, limit: int = 3) -> str:
+_RANK_LABELS = {"net_revenue": "净营业额", "qty": "销量", "refund_amount": "退款金额"}
+
+
+def _top_piece(item: dict, rank_by: str) -> str:
+    name = "{}（{}）".format(item["product_name"], item["product_id"])
+    if rank_by == "qty":
+        return "{}销量 {} 件".format(name, count(item["qty"]))
+    if rank_by == "refund_amount":
+        return "{}退款 {} 元（退款 {} 件）".format(
+            name, money(item["refund_amount"]), count(item["refund_qty"])
+        )
+    return "{}净营业额 {} 元、销量 {} 件".format(
+        name, money(item["net_revenue"]), count(item["qty"])
+    )
+
+
+def describe_top(result: dict, scope: str, limit: int = 3, rank_by: str = "net_revenue") -> str:
     items = result.get("products") or []
+    label = _RANK_LABELS.get(rank_by, "净营业额")
     if not items:
         return f"{scope}：区间内没有销售记录。"
-    pieces = [
-        "{}（{}）净营业额 {} 元、销量 {} 件".format(item["product_name"], item["product_id"], money(item["net_revenue"]), count(item["qty"]))
-        for item in items[:limit]
-    ]
-    return "{} 卖得最好的是{}。".format(scope, "；".join(pieces))
+    pieces = [_top_piece(item, rank_by) for item in items[:limit]]
+    return "{} {}最高的是{}。".format(scope, label, "；".join(pieces))
+
+
+def describe_category_one(result: dict, category: str, scope: str) -> str:
+    """问的是某一个业态（“轻食类门店多少”）：只给那一类，别把五类都倒出来。"""
+    items = result.get("categories") or []
+    total = sum(float(item.get("net_revenue") or 0) for item in items)
+    for item in items:
+        if item.get("category") == category:
+            share = float(item["net_revenue"]) / total if total else None
+            return "{} {}门店（{}）净营业额 {} 元，占全部门店的 {}；退款 {} 元、{} 单、销量 {} 件。".format(
+                scope,
+                category,
+                "、".join(item.get("stores") or []),
+                money(item["net_revenue"]),
+                percent(share),
+                money(item["refund_amount"]),
+                count(item["orders"]),
+                count(item["qty"]),
+            )
+    return f"{scope}：没有「{category}」这一类门店。"
 
 
 def describe_by_store(result: dict, scope: str, limit: int = 5) -> str:

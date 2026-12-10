@@ -7,8 +7,10 @@ from datetime import date
 from types import SimpleNamespace
 
 from kbqa.cleaning import build_clean_db, clean_rows
+from kbqa.entities import Catalog
 from kbqa.index import build_index, content_key, load_index
 from kbqa.loader import load_knowledge_base
+from kbqa.planner import Planner
 from kbqa.retriever import Retriever
 from kbqa.service import Service
 from kbqa.tokenizer import tokenize
@@ -229,3 +231,74 @@ def test_load_index_rebuilds_when_document_changes(tmp_path):
 
     assert new.key != old.key
     assert "三十天" in new.texts["KB-001"]
+
+
+# -- 8. 意图：合计不是明细、排行看维度、业态要汇总、越界优先于反问 -----------
+
+
+def _planner(scout=None) -> Planner:
+    catalog = Catalog(
+        stores=[
+            {"store_id": "S01", "store_name": "Super Souper", "category": "拉面", "district": "north"},
+            {"store_id": "S02", "store_name": "Makai Poke", "category": "轻食", "district": "south"},
+        ],
+        products=[
+            {"product_id": "P01", "product_name": "豚骨拉面", "product_category": "拉面", "unit_price": 32.0}
+        ],
+    )
+    data_period = {"start": "2026-05-01", "end": "2026-08-31"}
+    return Planner(catalog, date(2026, 9, 1), data_period, scout=scout)
+
+
+def test_all_stores_is_a_total_while_each_store_is_a_breakdown():
+    planner = _planner()
+    # “全部门店”命中“门店”，但它是限定语：要一个合计，不是五家排名。
+    assert planner.plan("8月全部门店的净营业额是多少").kind == "summary"
+    assert planner.plan("7月各门店营业额排名").kind == "by_store"
+
+
+def test_product_rank_uses_the_metric_that_was_asked_for():
+    planner = _planner()
+    assert planner.plan("8月销量最高的商品").rank_by == "qty"
+    assert planner.plan("退款金额最高的商品").rank_by == "refund_amount"
+    assert planner.plan("8月销售额最高的商品").rank_by == "net_revenue"
+
+
+def test_category_question_targets_that_category_only():
+    plan = _planner().plan("轻食类门店总共多少营业额")
+    assert plan.kind == "category"
+    assert plan.category == "轻食"
+
+
+def test_out_of_scope_beats_followup_clarify():
+    # 检索探底返回“语料里没有这件事”，否则会被结尾的“怎么样”当成追问。
+    plan = _planner(scout=lambda text: (0.0, 0.0)).plan("今天天气怎么样")
+    assert plan.intent == "refusal"
+    assert plan.kind == "out_of_scope"
+
+
+def test_top_products_sorts_by_qty_and_by_refund(tmp_path):
+    source = tmp_path / "pos.db"
+    _write_source_db(
+        source,
+        [
+            ("ORD1", "2026-06-01", "S01", "P01", "2", "10.00", "现金"),
+            ("ORD1", "2026-06-01", "S01", "P02", "1", "5.00", "现金"),
+            ("ORD2", "2026-06-02", "S01", "P01", "3", "30.00", "现金"),
+            # 退款行：数量为正、金额为负，净销量要减掉它。
+            ("ORD3", "2026-06-03", "S01", "P01", "1", "-4.00", "现金"),
+        ],
+    )
+    clean = tmp_path / "clean.db"
+    build_clean_db(source, clean)
+    tools = DataTools(clean)
+
+    by_qty = tools.top_products("2026-06-01", "2026-06-30", sort="qty")["products"]
+    assert by_qty[0]["product_id"] == "P01"
+    assert by_qty[0]["qty"] == 4              # 2 + 3 - 1
+    assert by_qty[0]["net_revenue"] == 36.0
+
+    by_refund = tools.top_products("2026-06-01", "2026-06-30", sort="refund_amount")["products"]
+    assert by_refund[0]["product_id"] == "P01"
+    assert by_refund[0]["refund_amount"] == 4.0
+    assert by_refund[0]["refund_qty"] == 1

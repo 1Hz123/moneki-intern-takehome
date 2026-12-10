@@ -39,12 +39,17 @@ TOOLS = [
     ),
     _fn(
         "top_products",
-        "区间内卖得最好的商品排行。",
+        "区间内商品排行。sort 决定按哪个指标排：net_revenue（净营业额，默认）、"
+        "qty（净销量）、refund_amount（退款金额）。",
         {
             "start": _DATE,
             "end": _DATE,
             "store_id": _STORE,
             "limit": {"type": "integer", "description": "返回条数，默认 10"},
+            "sort": {
+                "type": "string",
+                "description": "排序维度：net_revenue | qty | refund_amount，默认 net_revenue",
+            },
         },
         ["start", "end"],
     ),
