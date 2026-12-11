@@ -70,7 +70,9 @@ async def _drain(receive, limit: int) -> None:
 class BodyLimitMiddleware:
     def __init__(self, app, max_bytes: int = 0) -> None:
         self.app = app
-        self.max_bytes = int(max_bytes or os.environ.get("MAX_BODY_BYTES", DEFAULT_MAX_BODY_BYTES))
+        raw = int(max_bytes or os.environ.get("MAX_BODY_BYTES", DEFAULT_MAX_BODY_BYTES))
+        # 0 或负数会让所有带 body 的请求都 413；配置错了就退回默认值。
+        self.max_bytes = raw if raw > 0 else DEFAULT_MAX_BODY_BYTES
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":

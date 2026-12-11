@@ -322,15 +322,22 @@ class Planner:
         """问到数据区间之外的时间，如实说没有数据，不猜。"""
         if not plan.needs_data or not plan.window:
             return
+        # 清洗后 0 行时 data_period 是 (None, None)，直接比大小会 TypeError。
+        # 文档类问题不需要数据，照常往下走；数据类问题明确拒答。
+        data_start = self.data_period.get("start")
+        data_end = self.data_period.get("end")
+        if not data_start or not data_end:
+            plan.intent = "refusal"
+            plan.kind = "no_data"
+            plan.refusal = "数据库里没有任何可用的销售明细，暂时无法回答经营数字问题。"
+            return
         start, end = plan.window
-        if end < self.data_period["start"] or start > self.data_period["end"]:
+        if end < data_start or start > data_end:
             plan.intent = "refusal"
             plan.kind = "out_of_period"
-            plan.refusal = "数据库里只有 {} 至 {} 的销售明细，{} 至 {} 没有任何数据。".format(
-                self.data_period["start"],
-                self.data_period["end"],
-                start,
-                end,
+            plan.refusal = (
+                f"数据库里只有 {data_start} 至 {data_end} 的销售明细，"
+                f"{start} 至 {end} 没有任何数据。"
             )
 
     def _build_search_query(self, plan: Plan, spec: TimeSpec) -> None:
