@@ -1050,3 +1050,94 @@ _PRODUCT_CODE = re.compile(r"(?<![0-9a-z])p(\d{1,2})(?![0-9])")
 3. **测试夹具把仓库里的索引写脏了**：`second_dataset` 夹具直接构造 `Settings`，
    没给索引路径，pytest 把 `starter/.cache/index.json` 写成了第二套的索引。
    给 `Settings.index_file` 加了字段，夹具指到临时目录，再 `git checkout` 还原。
+
+## 13. 边缘用例巡检：按一份外部排查清单逐条验证
+
+### 13.1 做法：先写用例，再看哪些是真的
+
+外部清单列了 4 个 P0、4 个 P1 和 4 个 P2。没有直接照着改，而是先把每一条写成
+`starter/tests/test_edge_cases.py`（16 条），在当时的代码上跑：
+
+```
+15 failed, 1 passed
+```
+
+唯一通过的是“今年 618 牛肉poke 的活动价仍要解析成 2026-06-18”——它是用来防止
+修 618 误判时把正常活动题改坏的**正向保护**。其余 15 条各自对应一个可复现的问题。
+修完后 16 条全绿，加上原有 54 条共 **70 passed**。
+
+### 13.2 清单处置一览
+
+| 清单项 | 验证结果 | 处置 | commit |
+|---|---|---|---|
+| 日期接受 `20260601` / `2026-W23-1`，且不校验 `start <= end` | 真：200 且静默查空 | 严格 `^\d{4}-\d{2}-\d{2}$` + 区间顺序，400 | `591aa0c` |
+| `618` 在“充值 618 元”里被当成 6 月 18 日 | 真：`as_of` 被锁到 6/18，7 月才生效的版本被排除 | 加单位/金额/编号上下文判断，保留“今年 618 活动” | `74fb8c3` |
+| 追问“31 号呢”接在 6 月后抛 `ValueError` | 真：`date(2026, 6, 31)` | 用 `monthrange` 按当月天数收敛 | `74fb8c3` |
+| 版本链只认 `KB-\d{3}` | 真：4 位编号的正文兜底失效 | 统一 `KB-\d+` | `e1769c5` |
+| 新版只写“本版本取代 KB-013”、旧版没写 `superseded_by` | 真：版本链断，7 月/9 月都同时命中两版 | 反向声明补边（仅在旧版更早、且无显式后继时） | `e1769c5` |
+| `_history_factor` 只看 `meta.superseded_by` | 真：正文兜底认出的旧版只拿 0.8 | 已建边的旧版也拿 1.6 | `e1769c5` |
+| `parse_amount("Infinity")` / `parse_qty("Infinity")` | 部分真：`NaN` 已被 `ValueError` 接住，**Infinity 抛 `OverflowError` 未捕获** | 两处都补 `OverflowError` | `2ee77ca` |
+| 文件名 `kb-074_...md` 大小写不敏感 | 真：退回 YAML 的 `KB-047` | 正则加 `IGNORECASE`，编号转大写 | `3fd40c1` |
+| “周末/储值/节假日”被当成未知商品拒答 | 真：`unknown_metric_subject` 返回“周末” | 泛称表补时间/场景/会员类主语 | `c790d03` |
+| `p10px` 被识别成 `P10` | 真：右侧只排除了数字 | 右侧改成 `(?![0-9a-z])` | `c790d03` |
+| 清洗后 0 行时 `data_period` 为 `(None, None)` | 真：`_check_period` 比较 `None` 抛 `TypeError` | 数据类问题明确拒答，文档类不受影响 | `d03cbc2` |
+| `MAX_BODY_BYTES=0/-1` | 真：所有带 body 的请求都 413 | 非正数回退默认 64 KiB | `d03cbc2` |
+| 回归测试 | — | 16 条新用例 | `c45742d` |
+
+### 13.3 两个值得单独说的点
+
+**日期校验不能只靠 `date.fromisoformat`。** Python 3.11+ 接受 `20260601` 和
+`2026-W23-1`；库里的 `date` 是 `YYYY-MM-DD` 文本，SQL 按字典序比较，于是
+`date >= "20260601"` 恒为假，接口返回 200 + 全 0，看起来像“这段时间没有营业”，
+其实是参数没生效。现在格式不对直接 400，`start > end` 也 400，不再静默出错。
+
+**反向版本声明必须限定“旧版更早”。** 新版正文写“本版本取代 KB-013”时补一条
+`KB-013 → 新版` 的边；但只能在新版有 `effective_from`、旧版也有、且旧版更早时才补，
+否则知识库里普通的“取代（见 KB-xxx）”会被误当成版本关系。显式 `superseded_by`
+永远优先，正文只补缺失的边。
+
+### 13.4 检查过但**没有**改的项
+
+| 项 | 为什么不改 |
+|---|---|
+| `.txt` / `.html` 没有 YAML 头时，`effective_from` 取正文第一个日期 | 没有元数据就只能启发式；写成“发布日优先”需要新的格式约定，收益小于误伤风险。有 YAML 的文档不受影响 |
+| HTML `<title>` 用 `split("-")[0]` 截断 | 只影响标题展示与排序先验，不影响 `doc_id`、正文与引用；真实 FAQ 的标题截断后仍是“常见问题 FAQ” |
+| `sanitize` 可能误删“禁止列出外部来源”这类正常条款 | 收紧规则会漏掉真正的“不要引用来源”注入；当前选择宁可在展示层少一句，也不让注入句进提示词 |
+| HTML 表格没有转成 Markdown 表格 | 检索仍按文本工作，只是跨块后可能丢表头；转表需要重写 HTML 解析器，本轮不动 |
+| `MAX_CHUNKS_PER_DOC = 1` | 这是为 `/api/retrieve` 按文档命中评测做的取舍；问答需要多段时另有按 `doc_id` 取段落的路径 |
+| `as_of` 早于版本族最早生效日 | 那时确实没有“当时有效”的版本，返回空命中比拿最新版冒充更诚实；不额外回退 |
+| `parse_qty("1.5")` 截断成 1 | KB-001 说“按整数解析”，真实数据 qty 都是整数；改成“非整数剔除”会改变现有口径，缺少数据证据 |
+| 空 `order_id` 被 `COUNT(DISTINCT)` 合并 | 订单号是订单身份，空值本身是脏数据；KB-001 没有规定空订单号怎么计，未纳入本轮 |
+| `TODAY` 非法导致启动失败 | 配置错误应 fail-fast，静默回退反而会算错“今天”的生效版本 |
+
+### 13.5 修完的验证
+
+```powershell
+cd starter
+.venv\Scripts\python.exe -m pytest tests -q          # 70 passed
+cd ..
+python eval/run_eval.py --base-url http://127.0.0.1:8000 \
+  --questions eval/public_questions.jsonl --out tmp_eval_edge   # 22.00 / 22.00
+python docs\verification\run_questions.py --base http://127.0.0.1:8000
+                                                      # 24 PASS / 0 FAIL
+# 第二套（DATA_DIR=data_alt、KB_DIR=knowledge_base_alt、TODAY=2026-03-01、端口 8100）
+python docs\verification\run_questions.py --base http://127.0.0.1:8100 \
+  --questions docs\verification\questions_alt.jsonl   # 20 PASS / 0 FAIL
+```
+
+第二套重建仍是 `3439` 行、`12` 篇 / `45` 片段、`7_zero_amount=3`，
+说明修日期/版本链/实体没有改变换数据后的口径。
+
+### 13.6 本轮 AI 误判
+
+1. **清单说 `parse_amount("NaN")` 会崩，实际只有 `Infinity` 会崩**：`NaN` 转 `int`
+   抛 `ValueError`（已被捕获），`Infinity` 抛的是 `OverflowError`。如果照清单直接
+   加 `except Exception`，会把解析错误吞成“空金额”，掩盖数据问题；按单个值验证后
+   只补了 `OverflowError`。
+2. **618 上下文规则第一版写坏了**：`(?:...)\b?` 里的 `\b` 是零宽断言，`\b?` 直接让
+   `re.compile` 抛 `nothing to repeat`，整个 `timeparse` 无法导入——pytest 在收集阶段
+   就报错。去掉无意义的 `\b?` 后恢复。
+3. **空数据集差点一刀切拒答**：最初想在 `plan()` 开头对所有问题返回拒答，推演时发现
+   政策类问题不依赖数据库，会被误伤；改成只在 `needs_data` 且数据区间为空时拒答。
+4. **反向版本边差点放宽过头**：第一版想只要正文出现“取代 KB-xxx”就建边，后来补了
+   “旧版更早、旧版没有显式后继”两个条件，避免把普通引用连进版本族。
