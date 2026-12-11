@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from typing import Any
 
@@ -52,15 +53,34 @@ class RetrieveRequest(BaseModel):
     top_k: int = Field(default=5, ge=1)
 
 
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def _bad_date(*values: str) -> JSONResponse | None:
+    """只接受契约规定的 YYYY-MM-DD，并要求 start 不晚于 end。
+
+    不能只调 `date.fromisoformat`：Python 3.11+ 还接受 `20260601` 和
+    `2026-W23-1`，而库里存的是 `YYYY-MM-DD`，SQL 按字符串比较会静默查空。
+    """
+    parsed: list[date] = []
     for value in values:
-        try:
-            date.fromisoformat(value)
-        except (TypeError, ValueError):
+        if not isinstance(value, str) or not _ISO_DATE.fullmatch(value):
             return JSONResponse(
                 status_code=400,
                 content={"error": f"日期格式必须是 YYYY-MM-DD，收到 {value!r}"},
             )
+        try:
+            parsed.append(date.fromisoformat(value))
+        except ValueError:
+            return JSONResponse(
+                status_code=400,
+                content={"error": f"日期格式必须是 YYYY-MM-DD，收到 {value!r}"},
+            )
+    if len(parsed) >= 2 and parsed[0] > parsed[1]:
+        return JSONResponse(
+            status_code=400,
+            content={"error": f"start 不能晚于 end：{values[0]} > {values[1]}"},
+        )
     return None
 
 
