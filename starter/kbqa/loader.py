@@ -15,7 +15,8 @@ from typing import ClassVar
 SUPPORTED_SUFFIXES = {".md", ".markdown", ".txt", ".html", ".htm"}
 
 #: 文件名开头的编号就是 doc_id，与文件格式无关（契约 §0）。
-_DOC_ID = re.compile(r"^(KB-\d+)")
+#: 大小写不敏感：旧系统导出的 `kb-074_xxx.md` 也要按文件名编号认。
+_DOC_ID = re.compile(r"^(KB-\d+)", re.IGNORECASE)
 _FRONT_MATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _STORE_CODE = re.compile(r"\bS\d{2}\b")
 
@@ -242,14 +243,14 @@ def load_document(path: Path) -> Document | None:
     # YAML 头里的 doc_id 只是文档自己声明的，和文件名不一致时以文件名为准
     # （否则检索会把 KB-074 报成文件头里的 KB-047，契约直接判错）。
     match = _DOC_ID.match(path.name)
-    filename_id = match.group(1) if match else ""
-    declared_id = str(meta.get("doc_id") or "").strip()
+    filename_id = match.group(1).upper() if match else ""
+    declared_id = str(meta.get("doc_id") or "").strip().upper()
     if filename_id:
         doc_id = filename_id
         if declared_id and declared_id != filename_id:
             warnings.append(
-                "%s：文件头写的是 doc_id: %s，与文件名编号 %s 不一致；按契约以文件名为准"
-                % (path.name, declared_id, filename_id)
+                f"{path.name}：文件头写的是 doc_id: {declared_id}，"
+                f"与文件名编号 {filename_id} 不一致；按契约以文件名为准"
             )
     else:
         doc_id = declared_id
