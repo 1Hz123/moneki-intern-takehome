@@ -27,6 +27,23 @@ _MONTH_RANGE = re.compile(
 )
 _DAY_RANGE = re.compile(rf"({_NUM})\s*[日号]\s*{_RANGE}\s*({_NUM})\s*[日号]")
 
+#: “618”只在活动语境里是日期。充值/满减/编号里的 618 是数量或编号，
+#: 误当成 2026-06-18 会把检索的 as_of 锁死，排除掉 7 月才生效的新版政策。
+_618 = re.compile(r"(?<!\d)618(?!\d)")
+_618_UNIT_AFTER = re.compile(
+    r"\s*(?:元|块|号|个|条|杯|份|件|人|次|折|%|分|秒|米|克|斤|升|ml|l)",
+    re.IGNORECASE,
+)
+_618_AMOUNT_BEFORE = re.compile(r"(?:满|充|充值|消费|金额|编号|订单|第|共|合计)\s*$")
+
+
+def _looks_like_618_date(text: str, position: int) -> bool:
+    after = text[position + 3 : position + 8]
+    before = text[max(0, position - 6) : position]
+    if _618_UNIT_AFTER.match(after):
+        return False
+    return not _618_AMOUNT_BEFORE.search(before)
+
 RELATIVE_WHOLE = ("最近", "近期", "这段时间", "整体", "总体", "目前为止", "至今", "累计", "全部时间")
 #: 指向未来的说法：数据区间之外，只能如实说没有数据。
 RELATIVE_FUTURE = {
@@ -240,7 +257,8 @@ def _month_and_day_windows(
         if number is not None and 1 <= number <= 12:
             months.append((match.start(), number))
     if not months:
-        if "618" in cleaned:
+        found_618 = _618.search(cleaned)
+        if found_618 and _looks_like_618_date(cleaned, found_618.start()):
             point = date(year, 6, 18)
             spec.labels.append("618")
             return [(point.isoformat(), point.isoformat())]

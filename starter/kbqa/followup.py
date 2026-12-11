@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from datetime import date
 
 from . import entities as E
@@ -89,8 +90,9 @@ class FollowUps:
                 plan.slots["loose_day"] = days[0]
             if days and anchor:
                 month = date.fromisoformat(anchor[0])
+                last_day = monthrange(month.year, month.month)[1]
                 points = sorted(
-                    date(month.year, month.month, min(day, 28 if month.month == 2 else 31))
+                    date(month.year, month.month, min(day, last_day))
                     for day in days
                 )
                 spec.windows = [(points[0].isoformat(), points[-1].isoformat())]
