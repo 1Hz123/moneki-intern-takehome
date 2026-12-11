@@ -65,7 +65,7 @@ def parse_amount(value: str | None) -> tuple[int | None, str]:
         return None, "empty"
     try:
         cents = int((Decimal(text) * 100).to_integral_value())
-    except (InvalidOperation, ValueError):
+    except (InvalidOperation, ValueError, OverflowError):
         return None, "bad"
     return cents, "ok"
 
@@ -77,7 +77,7 @@ def parse_qty(value: str | None) -> int | None:
         return None
     try:
         return int(Decimal(text))
-    except (InvalidOperation, ValueError):
+    except (InvalidOperation, ValueError, OverflowError):
         return None
 
 
