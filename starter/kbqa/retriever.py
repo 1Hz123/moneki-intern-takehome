@@ -34,11 +34,16 @@ MAX_CHUNKS_PER_DOC = 1
 #: 元数据没写 superseded_by 时，从“已废止”文档的正文里认现行版本。
 #: knowledge_base/README.md §2.4 要求旧版写明现行版本是哪一份，所以这是有依据的兜底；
 #: 只认明确写法，不把普通的“见 KB-xxx”当成取代关系。
+#: 编号统一用 `KB-\d+`：loader 允许 4 位以上的编号，这里不能只认 3 位。
 _BODY_SUCCESSOR = (
-    re.compile(r"现行版本(?:见|为|是)\s*[:：]?\s*(KB-\d{3})"),
-    re.compile(r"(?:已被|已由|由)\s*(KB-\d{3})\s*(?:取代|替代)"),
-    re.compile(r"被\s*(KB-\d{3})\s*取代"),
+    re.compile(r"现行版本(?:见|为|是)\s*[:：]?\s*(KB-\d+)"),
+    re.compile(r"(?:已被|已由|由)\s*(KB-\d+)\s*(?:取代|替代)"),
+    re.compile(r"被\s*(KB-\d+)\s*取代"),
 )
+
+#: 反向声明：新版正文写“本版本取代 KB-xxx”，旧版 YAML 却没改 superseded_by。
+#: 只用于补齐缺失的边，显式 superseded_by 永远优先。
+_BODY_PREDECESSOR = re.compile(r"(?:取代|替代|替换)[^。！？\n]{0,16}?(KB-\d+)")
 
 
 @dataclass
@@ -148,6 +153,24 @@ class Retriever:
             self._successor[doc_id] = successor
             adjacency[doc_id].add(successor)
             adjacency[successor].add(doc_id)
+
+        # 反向声明：新版写“本版本取代 KB-xxx”，旧版却没改 superseded_by。
+        # 只在旧版没有显式后继、且新版确实更晚时补边，避免把普通引用当取代关系。
+        for doc_id in meta:
+            own = meta[doc_id].get("effective_from")
+            if not own:
+                continue
+            text = self.index.texts.get(doc_id, "")
+            for match in _BODY_PREDECESSOR.finditer(text):
+                old = match.group(1)
+                if old == doc_id or old not in meta or old in self._successor:
+                    continue
+                old_start = meta[old].get("effective_from")
+                if not old_start or old_start >= own:
+                    continue
+                self._successor[old] = doc_id
+                adjacency[old].add(doc_id)
+                adjacency[doc_id].add(old)
 
         visited: set[str] = set()
         for start in meta:
@@ -269,7 +292,10 @@ class Retriever:
         if not historical:
             return 1.0
         meta = self.index.docs_meta.get(doc_id, {})
-        return 1.6 if meta.get("superseded_by") else 0.8
+        # 正文兜底认出的旧版没有 superseded_by，但已经在 self._successor 里建了边。
+        if doc_id in self._successor or meta.get("superseded_by"):
+            return 1.6
+        return 0.8
 
     def _store_concepts(self, query: str) -> list[str]:
         import re
